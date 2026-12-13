@@ -25,7 +25,7 @@ export const experience = z.strictObject({
   record_type: z.literal('experience'),
   experience_key: key,
   created_at: timestamp,
-  kind: z.enum(['decision', 'finding', 'experiment', 'hypothesis', 'issue']),
+  kind: z.enum(['decision', 'finding', 'experiment', 'hypothesis', 'issue', 'preference', 'constraint', 'event']),
   status: z.enum(['confirmed', 'tentative', 'open', 'resolved']),
   title: line,
   summary: line,
@@ -39,6 +39,13 @@ export const experience = z.strictObject({
   verification: line.optional(),
   verified_at: timestamp.optional(),
   revision_reason: line.optional(),
+  author: key.optional(),
+  origin: z.enum(['user_statement', 'assistant_suggestion', 'inference', 'observation', 'import']).optional(),
+  valid_from: timestamp.optional(),
+  valid_until: timestamp.optional(),
+  open_questions: lines.optional(),
+  next_actions: lines.optional(),
+  artifacts: z.array(z.strictObject({ name: key, location: line.optional(), version: key.optional() })).max(32).optional(),
   rationale: line.optional(),
   observations: lines.optional(),
   attempts: lines.optional(),
@@ -59,9 +66,14 @@ const link = z.strictObject({
   created_at: timestamp
 });
 
-export const inputSchema = z.discriminatedUnion('record_type', [message, experience, link]);
+function validPeriod(row) {
+  return !row.valid_until || !row.valid_from || Date.parse(row.valid_from) < Date.parse(row.valid_until);
+}
+export const inputSchema = z.discriminatedUnion('record_type', [message, experience, link])
+  .refine(validPeriod, 'Invalid validity interval');
 const envelope = { schema_version: z.literal(SCHEMA_VERSION), id: idSchema, scope: scopeSchema };
-export const rowSchema = z.discriminatedUnion('record_type', [message, experience, link].map(s => s.extend(envelope)));
+export const rowSchema = z.discriminatedUnion('record_type', [message, experience, link].map(s => s.extend(envelope)))
+  .refine(validPeriod, 'Invalid validity interval');
 export const digest = data => createHash('sha256').update(data).digest('hex');
 
 const monthFmt = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit' });

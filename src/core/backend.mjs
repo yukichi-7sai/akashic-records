@@ -4,11 +4,12 @@ import { derivedPath } from './index-storage.mjs';
 import { scopeSchema } from './schema.mjs';
 import { appendInput, checkpointInput, contextInput, historyInput, readInput, searchInput } from './contracts.mjs';
 import { context, history, sources } from './references.mjs';
+import { versionsAt } from './selection.mjs';
 import { openStore } from './store.mjs';
 
 export { readInput, searchInput } from './contracts.mjs';
 
-export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = false }) {
+export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = false, now = Date.now }) {
   const store = openStore(dataRoot);
   const path = models.length || indexRoot !== undefined
     ? derivedPath(store.dataRoot, { indexRoot, prepare: models.length > 0 })
@@ -16,7 +17,8 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
   const index = createIndex({ models, derivedPath: models.length ? path : undefined });
   const queued = new Set();
   let indexing, closed = false;
-  const rebuild = scope => index.rebuild(scope, store.snapshot(scope), () => store.snapshot(scope));
+  const latest = scope => versionsAt(store.snapshot(scope), now());
+  const rebuild = scope => index.rebuild(scope, latest(scope), () => latest(scope));
   function enqueue(scope) {
     if (!autoIndex || !models.length || closed) return;
     queued.add(scope);
@@ -55,7 +57,7 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
         allow(readScopes, scope);
         // A correction may land while an embedding provider is answering.
         for (let attempt = 0; attempt < 2; attempt++) {
-          const snapshot = store.snapshot(scope);
+          const snapshot = latest(scope);
           const result = await index.search(scope, snapshot, options);
           if (store.current(scope, snapshot)) return result;
         }

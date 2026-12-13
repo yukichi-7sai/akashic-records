@@ -11,7 +11,10 @@ export function documentText(row) {
     row.title, row.summary, row.rationale, ...(row.observations ?? []), ...(row.attempts ?? []),
     ...(row.uncertainties ?? []), projectOf(row), ...tagsOf(row), row.applies_to,
     ...(row.rejected_alternatives ?? []).flatMap(item => [item.option, item.reason]),
-    row.outcome, row.verification, row.revision_reason, ...(row.legacy?.unresolved_sources ?? [])
+    row.outcome, row.verification, row.revision_reason, row.author,
+    ...(row.open_questions ?? []), ...(row.next_actions ?? []),
+    ...(row.artifacts ?? []).flatMap(item => [item.name, item.location, item.version]),
+    ...(row.legacy?.unresolved_sources ?? [])
   ].filter(Boolean).join('\n');
 }
 
@@ -20,15 +23,53 @@ export function boundary(value, end = false) {
   return Date.parse(value + (end ? 'T23:59:59.999+09:00' : 'T00:00:00+09:00'));
 }
 
-// Apply exact field matches before truncating either literal or semantic rankings.
-export function predicate({ from, through, tag, project, applies_to, ...exact } = {}) {
+function validityOf(row, at) {
+  if (row.valid_from && Date.parse(row.valid_from) > at) return 'upcoming';
+  if (row.valid_until && Date.parse(row.valid_until) <= at) return 'expired';
+  return 'active';
+}
+
+// A scheduled correction leaves its predecessor effective until the start.
+// Expiration never resurrects a superseded policy.
+export function versionsAt(snapshot, at) {
+  const replaced = new Set();
+  for (const row of snapshot.rows.values()) {
+    if (!row.supersedes || validityOf(row, at) === 'upcoming') continue;
+    let previous = row.supersedes;
+    while (previous && !replaced.has(previous)) {
+      replaced.add(previous);
+      previous = snapshot.rows.get(previous)?.supersedes;
+    }
+  }
+  return { ...snapshot, replaced, at };
+}
+
+function range(from, through) {
   const start = from ? boundary(from) : -Infinity;
   const end = through ? boundary(through, true) : Infinity;
   if (end < start) throw new Error('Inverted date range');
+  return value => value >= start && value <= end;
+}
+
+// Apply exact field matches before truncating either literal or semantic rankings.
+export function predicate(filters = {}, at = Date.now()) {
+  const { from, through, tag, project, applies_to, validity, verified_from, verified_through,
+    has_open_items, failed, artifact, ...exact } = filters;
+  const recorded = range(from, through);
+  const verified = range(verified_from, verified_through);
   const entries = Object.entries(exact).filter(([, value]) => value !== undefined);
   const matches = (text, expected) => text !== undefined && normalize(text) === normalize(expected);
   return row => {
-    if (timeOf(row) < start || timeOf(row) > end) return false;
+    if (!recorded(timeOf(row))) return false;
+    if (row.record_type === 'experience') {
+      if (validity !== 'all' && validityOf(row, at) !== (validity ?? 'active')) return false;
+      const open = row.status !== 'resolved' && Boolean(row.status === 'open' || row.open_questions?.length || row.next_actions?.length);
+      const failure = ['failed', 'rolled_back'].includes(row.implementation_status) || row.verification_status === 'failed';
+      if (has_open_items !== undefined && open !== has_open_items) return false;
+      if (failed !== undefined && failure !== failed) return false;
+    } else if (validity || has_open_items !== undefined || failed !== undefined) return false;
+    if ((verified_from || verified_through) && !verified(Date.parse(row.verified_at))) return false;
+    if (artifact && !row.artifacts?.some(item => matches(item.name, artifact))) return false;
     if (project && !matches(projectOf(row), project)) return false;
     if (tag && !tagsOf(row).some(value => matches(value, tag))) return false;
     if (applies_to && !matches(row.applies_to, applies_to)) return false;

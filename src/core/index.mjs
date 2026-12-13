@@ -163,7 +163,7 @@ export function createIndex({ models = [], derivedPath = ':memory:' } = {}) {
     return states;
   }
   async function search(scope, snapshot, { query, filters, limit }) {
-    const matches = predicate(filters);
+    const matches = predicate(filters, snapshot.at);
     if (!query) {
       const rows = [...snapshot.rows.values()].filter(row => !snapshot.replaced.has(row.id) && matches(row));
       const select = type => rows.filter(row => row.record_type === type).sort(order).slice(0, limit);

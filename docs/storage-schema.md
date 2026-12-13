@@ -39,3 +39,12 @@
 - `read_context({scope, id, before, after})` の `id` は検索結果の内部ID。書庫、ソース、会話IDがすべて同じ発言を月をまたいで読む。前後は各0〜20件、既定3件。全発言に `sequence` があればその順、欠ければ発言時刻順。同時刻は原本順を保つ。`parent_message_id` は元の分岐元IDで、前後の一覧は別の枝も含み得る。`conversation_title`、`device`、`model` も記録できる。
 - 訂正時は新しい `experience_key`、直前の内部IDを示す `supersedes`、任意の `revision_reason` を使う。`read_history({scope, id, offset, limit})` はどの版からも初版から順に返す。既定10版、最大50版。`next_offset` が null なら終端。
 - `read_sources` と履歴の `sources` は各版に直接付いたものだけ。出典未収録なら `message` は null。古い根拠を新しい結論へ自動では引き継がない。
+
+## 希望・制約と有効期間
+
+- `kind` には decision / finding / experiment / hypothesis / issue に加えて preference（好み・希望）、constraint（制約）、event（出来事）を指定できる。表明された気持ちは出典を添えて記録し、推測の場合は区別する。
+- `author` は記録者、`origin` は user_statement / assistant_suggestion / inference / observation / import。記録者と根拠の由来を分ける。旧版からの変換は import。どちらも検索条件に使える。
+- `valid_from` は開始を含み、`valid_until` は終了を含まない。タイムゾーン付きの時刻で、片側を省略するとその側の期限はない。開始前の訂正は旧版を無効にしない。訂正後に期限が切れても旧版を自動復活させない。
+- 通常検索の経験は有効な版だけ。`filters.validity` で active / upcoming / expired / all を指定できる。指定すると経験に絞る。all でも訂正済みの版は履歴で確認する。`verified_from` と `verified_through` は最終確認時刻の範囲。
+- `open_questions` と `next_actions` は文字列配列。`has_open_items: true` は resolved を除き、状態が open またはどちらかに項目がある経験。`failed: true` は実施が failed / rolled_back または検証が failed の経験。いずれも filters に指定する。
+- `artifacts` は `{name, location?, version?}` の配列。名前を `filters.artifact` で絞り込める。場所と版も文字・意味検索の対象で、参照先は自動で開かない。

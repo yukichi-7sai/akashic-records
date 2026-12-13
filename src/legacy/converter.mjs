@@ -101,7 +101,7 @@ function messageInput(old) {
 function experienceInput(old, mapped) {
   const { schema_version: _version, id, supersedes, sources, project, tags, ...record } = old;
   return {
-    record_type: 'experience', experience_key: 'legacy:' + id, ...record, project, tags,
+    record_type: 'experience', experience_key: 'legacy:' + id, ...record, project, tags, origin: 'import',
     legacy: { id, supersedes, project, tags, unresolved_sources: sources },
     ...(supersedes && mapped ? { supersedes: mapped } : {})
   };

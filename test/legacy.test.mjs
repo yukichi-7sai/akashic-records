@@ -74,6 +74,7 @@ test('dry run is read only; reconcile preserves anchors, text and experience rev
   assert.deepEqual(second.legacy.tags, ['試作']);
   assert.equal(second.legacy.project, '庭園');
   assert.equal(second.project, '庭園');
+  assert.equal(second.origin, 'import');
   assert.deepEqual(second.tags, ['試作']);
   assert.doesNotMatch(content, /synthetic-pin|synthetic-index/);
   assert.equal(importLegacy({ ...options, selections: options.selections.slice().reverse(), apply: true }).mode, 'unchanged');
