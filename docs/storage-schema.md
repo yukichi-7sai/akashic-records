@@ -1,6 +1,6 @@
-# 保存スキーマ案
+# 保存スキーマ
 
-新規の統合版専用。既存サービスの設定・原本は変更しない。表記・ID規則は試作前の提案であり、旧データの変換は別作業とする。
+統合版のローカルストアを対象とする。[入力型の定義](../src/core/schema.mjs)と[検索・参照の引数](../src/core/contracts.mjs)を参照。旧版からの変換は別のオフライン操作とする。
 
 ## 引き継ぐもの
 
@@ -8,13 +8,14 @@
 - 会話：元のソース、会話ID、発言ID、話者、元の時刻表記、本文と改行を保つ。同じ発言IDが別ソースや会話に存在しても区別する。
 - 経験：元の記録ID、作成時刻、種類、状態、根拠、試行、出典、訂正履歴を保つ。変換を理由に旧IDを再計算しない。原本の追記と重複判定は検索索引から独立させる。
 
-## 新しく定義するもの
+## レコードの種類
 
-共通にするのは `schema_version`、レコードの種類、統合版内部の安定IDだけ。本文と時刻の意味は種類別に定義する。経験メモ内の「判断・知見・仮説」等と、レコードが会話か経験かを区別するため、共通の型名候補は `record_type` とする。既存の由来キーは内部IDと別に保持する。
+入力にはレコード種別を `record_type` で明示する。書き込み側が `schema_version`、内部ID `id`、書庫 `scope` を付加する。同じ由来キーで本文を変更すると競合になる。経験の分類には `kind` を使う。
 
-- `conversation_message`：書庫の固定IDと元の由来キーを持つ。書庫の表示名やフォルダ名は名称変更できるよう、安定IDとは別に扱う。
-- `experience`：構造化されたメモ。内容の訂正は置換先IDを参照する新しい記録として保持する。
-- `source_link`：経験IDと参照先の書庫ID・ソース・会話ID・発言IDを結ぶ。参照解決の成否は索引側で再確認できるため、原本リンクと解決状態を分ける。書庫が未取り込みでもメモとリンクは保存する。
+- `conversation_message` は同一書庫の `source`、`conversation_id`、`message_id` で識別する。書庫名は内部IDの計算に含まれる。
+- `experience` は同一書庫の `experience_key` で識別する。訂正は旧版のIDを参照する新しい記録として保持する。
+- `source_link` は経験IDと同一書庫の元発言の由来キーを結ぶ。発言が未収録でもリンクは保存できる。
+- `record_link` は同じ書庫にある二つの発言・経験の内部IDを結ぶ。リンク同士や自分自身への参照は受け付けない。
 - 文字索引、ベクトル、検索順位、索引用ハッシュなどの派生情報は原本に書かない。モデル交換や索引削除でも、原文・出典・訂正履歴は変えない。
 
 ## 原本と索引の分離
@@ -23,7 +24,7 @@
 
 ## 互換性と試作
 
-まず人工データで読み書き・再構築を確認する。将来のインポートは旧原本の読み取り専用コピーを受け取り、別ディレクトリに出力する。本文・時刻・由来キーの一致、件数、近接する同一IDの区別、訂正先の整合、再実行時の重複なしを検証する。既存形式を読めることと、旧サービスが新形式を読めることは別で、後者は当面保証対象にしない。
+旧版からは[検証用変換](legacy-conversion.md)を使い、原本のコピーから別ディレクトリに出力する。旧サービスから新形式の読み出しは保証しない。新しい項目やリンクを含む書庫を旧実装で開かない。
 
 ## 経験の判断と結果
 
@@ -31,7 +32,7 @@
 
 - `implementation_status` は planned / in_progress / implemented / failed / rolled_back / cancelled。`outcome` に実施結果を記録する。
 - `verification_status` は untested / passed / failed / inconclusive。`verification` に試験内容・結果、`verified_at` に最終確認時刻を記録する。
-- `search_records` は `scope` と、`query` または `filters` を受け付ける。併用も可能。条件のみなら新しい順で、`limit` は会話と経験それぞれ1〜20件（既定5件）。
+- `search_records` は `scope` と、`query`、`filters`、`as_of` の一つ以上を受け付ける。条件のみなら新しい順で、`limit` は会話と経験それぞれ1〜20件（既定5件）。
 - `filters` は AND 条件。`record_type`、`kind`、`status`、`implementation_status`、`verification_status`、`role`、`source`、`conversation_id` は完全一致。`project`、`tag`（一つ）、`applies_to` はNFKC正規化と小文字化を行って一致を比べる。`from` と `through` は両端を含み、発言・作成時刻で絞る。日付だけなら日本時間の1日、時刻付きならタイムゾーンを指定する。
 
 ## 会話の前後と訂正
@@ -48,3 +49,14 @@
 - 通常検索の経験は有効な版だけ。`filters.validity` で active / upcoming / expired / all を指定できる。指定すると経験に絞る。all でも訂正済みの版は履歴で確認する。`verified_from` と `verified_through` は最終確認時刻の範囲。
 - `open_questions` と `next_actions` は文字列配列。`has_open_items: true` は resolved を除き、状態が open またはどちらかに項目がある経験。`failed: true` は実施が failed / rolled_back または検証が failed の経験。いずれも filters に指定する。
 - `artifacts` は `{name, location?, version?}` の配列。名前を `filters.artifact` で絞り込める。場所と版も文字・意味検索の対象で、参照先は自動で開かない。
+
+## 時点・経緯・関連記録
+
+`as_of` を指定すると、元発言の `sent_at`、経験と各種リンクの `created_at` がその時点までの記録から、訂正関係と有効期間を計算する。日付だけなら日本時間のその日の末尾を含む。後日取り込んだ原文も発言時刻に従うため、当時の取り込み状況を復元する機能ではない。日付範囲を表す `filters.from` と `through` だけでは過去の版に戻らない。
+
+- `read_history` はその時点の最新記録を `current_id`、有効な版を `effective_id` で示す。有効な版がなければ後者は null。相談や試行の根拠は各版の `revision_reason`、`rationale`、`sources` を確認する。
+- `read_related` は `scope` と `id` を受け取り、直接の関連だけを双方向にたどる。`direction` は incoming / outgoing / both（既定）。`relation` で明示リンクの種類や、出典 source、訂正 supersedes、返信 reply_to を選べる。未収録の出典は `read_sources` で確認する。
+- `append_record` で明示リンクを保存する場合、`record_type` は record_link。`from_id`、`to_id`、`relation`、`created_at` と任意の `note` を指定する。種類は related / supports / contradicts / implements / verifies / follows / blocks / resolves。例として試験記録から決定へ verifies を張ると、決定側で incoming の verifies を検索できる。
+- `read_timeline` は `scope` 内の経験と発言を時系列に並べる。既定では訂正前や期限切れも含み、経験に `superseded` と `validity` を添える。`include_revisions: false` で通常の検索と同様に絞り込む。`order` は asc（既定）か desc。`related_to` は指定の内部IDと直接関連した記録に絞る。任意の `query` は文字一致のみで、`filters` は通常検索と共通。`month_day` は日本時間の月日（例 `02-01`）で年をまたいで振り返る。
+- 履歴・関連・時系列は `offset` と `limit` でページを指定する。次ページは同じ引数に `next_offset` を指定する。ページ間に原本が変われば順序や件数も変わり得る。
+- 過去の版の意味索引がない場合も時点指定の文字検索、条件検索、履歴は利用できる。意味検索は現在の索引と内容が一致する分のみを使い、不足は `partial` として示す。

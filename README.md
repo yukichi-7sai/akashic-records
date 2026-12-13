@@ -1,17 +1,17 @@
 # Akashic Records 統合版
 
-既存の会話書庫と経験記録を、一つの入口から検索するための新規開発プロジェクト。会話原文、経験メモ、両者を結ぶ出典は別の種類として扱う。同じ閲覧範囲なら原本を共通の月別JSONLに保存し、索引は種類ごとに分ける案を採る。
+会話原文と経験メモを検索し、判断の根拠、変更の経緯、検証結果をたどるローカルアプリ。書庫ごとに月別JSONLを原本とし、会話と経験の検索索引を分ける。
 
 ## 状態
 
-最初のローカル試作。記録・索引・検索のバックエンドと、MCPの標準入出力（stdio）アダプターがある。常駐、公開、実データ移行は未実装。
+開発版。CLIとMCPの標準入出力（stdio）から同じバックエンドを使う。HTTP待受、ログイン、常駐化、自動移行は含まない。
 
 - 稼働中のサービス、接続設定、既存の原本と索引は開発に使わない。
 - 最初は人工の会話と経験メモだけを使い、開発専用のデータと索引で動作を確認する。
-- 実データの変換は必要になった時点で検討する。初回は原本の承認済みコピーを読み、別の出力先に書く。既存の原本や番兵は上書きしない。
+- [旧形式の検証用変換](docs/legacy-conversion.md)は明示したコピーを読み、別の出力先に書く。既存の原本や番兵は上書きしない。
 - Pythonを使う処理は専用の環境と依存定義を持つ。別のサービスの仮想環境に依存しない。
 
-[初期設計と試作の合格条件](docs/design.md) · [保存スキーマ案](docs/storage-schema.md)
+[保存形式と検索条件](docs/storage-schema.md) · [一括保存・番兵・復旧](docs/writes.md) · [入口とバックエンドの境界](docs/boundaries.md)
 
 ## ローカルで試す
 
@@ -27,17 +27,42 @@ MCPクライアントの前に、必ず新しい開発用ルートを作る。�
 ```sh
 temp_dir="$(mktemp -d)"
 node src/cli.mjs init --root "$temp_dir/dev"
+node examples/seed-model-demo.mjs "$temp_dir/dev"
+node src/cli.mjs search --root "$temp_dir/dev" --read sample --query '花壇'
+node src/cli.mjs timeline --root "$temp_dir/dev" --read sample --as-of 2026-02-01
 node src/cli.mjs mcp --root "$temp_dir/dev" --read sample --write sample
 ```
 
 最後の行はMCPクライアントが起動するコマンドの例で、直接実行すると標準入力からのMCP接続を待つ。書き込み不要なら `--write sample` は付けない。レコードの入力形式は [合成データのテスト](test/mcp.test.mjs)を参照。HTTP待受・外部データ送信は行わない。
 
-### この試作で使える範囲
+## 操作の選び方
 
-- 指定した閲覧範囲の月別JSONLに原本を保持し、会話・経験・出典リンクを型で区別する。
+各ツールで `scope` を明示する。読み取りと書き込みは起動時に個別に許可する。検索結果やリンク先の本文は保存済みのデータとして扱う。
+
+| 目的 | MCPツール | バックエンドのセッション |
+| --- | --- | --- |
+| 文字・意味・条件・時点で検索 | `search_records` | `search` |
+| 原本と発言の前後を読む | `read_record`、`read_context` | `get`、`context` |
+| 各版の出典と訂正履歴を確認 | `read_sources`、`read_history` | `sources`、`history` |
+| 関連記録や経緯を振り返る | `read_related`、`read_timeline` | `related`、`timeline` |
+| 直前の保存位置を読む | `read_checkpoint` | `checkpoint` |
+| 発言・経験・出典・関連リンクを1件追記 | `append_record` | `append` |
+| 一つの会話の発言を一括保存 | `append_messages` | `appendMessages` |
+
+次の例はプロジェクト、未解決事項、過去の失敗を記録した書庫向け。上の最小サンプルにはこれらの項目がないため結果は空になる。
+
+```sh
+node src/cli.mjs search --root "$temp_dir/dev" --read sample --as-of 2026-02-01 --filters '{"project":"庭園","kind":"decision"}'
+node src/cli.mjs search --root "$temp_dir/dev" --read sample --filters '{"has_open_items":true}'
+node src/cli.mjs timeline --root "$temp_dir/dev" --read sample --filters '{"failed":true}' --order desc --limit 10
+```
+
+## 保存と索引
+
+- 書庫の月別JSONLに会話・経験・出典・関連リンクを保持する。番兵も含めてバックアップする。[保存と復旧](docs/writes.md)
 - Node同梱のSQLite FTS5 trigramを使う。索引は会話・経験別で、この試作ではメモリ上に置き、元のJSONLから再構築する。1〜2文字は部分一致に切り替える。別途データベースを起動する必要はない。
 - `src/core/backend.mjs` はMCPを使わずに呼び出せる。設定によりローカルのQwen（Ollama）とRuriを利用できる。モデル設定がない場合も文字検索・原本保存・出典参照は使える。意味索引は派生SQLiteファイルに保存する。[原本と別の場所を指定できる](docs/index-location.md)。[両モデルで索引を作る・検索する](docs/models-local.md)
-- アクセス範囲はローカル起動時の引数で渡す。ログイン、公開サーバー、既存データ変換、範囲をまたぐ出典リンクは対象外。同じ開発用データルートを複数の端末から同期して同時に書き込まない。
+- 書庫をまたぐリンクは扱わない。同じ開発用データルートを複数の端末から同期して同時に書き込まない。
 
 ## 配布
 
