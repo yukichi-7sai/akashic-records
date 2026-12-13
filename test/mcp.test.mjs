@@ -1,0 +1,60 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+
+const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+function setup(t) {
+  const parent = mkdtempSync(join(tmpdir(), 'akashic-mcp-'));
+  const path = join(parent, 'dev');
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  assert.match(execFileSync(process.execPath, [cli, 'init', '--root', path], { encoding: 'utf8' }), /Initialized/);
+  return path;
+}
+async function attach(root, permissions, modern = false) {
+  const client = new Client({ name: 'fixture-client', version: '0.1.0' }, modern ? { versionNegotiation: { mode: { pin: '2026-07-28' } } } : {});
+  const transport = new StdioClientTransport({ command: process.execPath, args: [cli, 'mcp', '--root', root, ...permissions], stderr: 'pipe' });
+  await client.connect(transport, { timeout: 5000 });
+  return client;
+}
+const call = (client, name, args) => client.callTool({ name, arguments: args }, { timeout: 5000 });
+
+test('actual stdio MCP can append and search, with unauthorized scopes rejected', async t => {
+  const client = await attach(setup(t), ['--read', 'sample', '--write', 'sample']);
+  try {
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map(x => x.name).sort(), ['append_record', 'read_record', 'read_sources', 'search_records']);
+    const msg = { record_type: 'conversation_message', source: 'fixture', conversation_id: 'test',
+      message_id: 'message', sent_at: '2026-02-01T07:15:00Z', role: 'user', text: '青空と風。' };
+    const note = { record_type: 'experience', experience_key: 'note', created_at: '2026-02-01T07:20:00Z',
+      kind: 'finding', status: 'confirmed', title: '青空', summary: '観察の記録。' };
+    const a = await call(client, 'append_record', { scope: 'sample', record: msg });
+    const b = await call(client, 'append_record', { scope: 'sample', record: note });
+    assert.equal(a.isError, undefined);
+    assert.equal(b.isError, undefined);
+    const id = b.structuredContent.result.id;
+    const linked = await call(client, 'append_record', { scope: 'sample', record: {
+      record_type: 'source_link', experience_id: id, created_at: note.created_at, target: {
+        source: msg.source, conversation_id: msg.conversation_id, message_id: msg.message_id
+      }
+    }});
+    assert.equal(linked.isError, undefined);
+    const response = await call(client, 'search_records', { scope: 'sample', query: '青空' });
+    assert.equal(response.structuredContent.result.conversations.length, 1);
+    assert.equal(response.structuredContent.result.experiences.length, 1);
+    assert.equal((await call(client, 'read_sources', { scope: 'sample', id })).structuredContent.result[0].message.text, msg.text);
+    assert.equal((await call(client, 'search_records', { scope: 'not-allowed', query: '青空' })).isError, true);
+  } finally { await client.close(); }
+});
+
+test('read-only MCP process on 2026-07-28 does not advertise an append tool', async t => {
+  const client = await attach(setup(t), ['--read', 'sample'], true);
+  try {
+    assert.deepEqual((await client.listTools()).tools.map(x => x.name).sort(), ['read_record', 'read_sources', 'search_records']);
+  } finally { await client.close(); }
+});

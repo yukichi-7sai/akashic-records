@@ -1,0 +1,76 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+
+export const SCHEMA_VERSION = 1;
+export const scopeSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u);
+export const idSchema = z.string().regex(/^[a-f0-9]{64}$/u);
+const key = z.string().min(1).max(512).regex(/^[^\u0000-\u001f\u007f]+$/u);
+const timestamp = z.iso.datetime({ offset: true }).refine(value => Number.isFinite(Date.parse(value)));
+const line = z.string().min(1).max(20_000).refine(text => !text.includes('\0'));
+const lines = z.array(line).max(32);
+export const anchorSchema = z.strictObject({ source: key, conversation_id: key, message_id: key });
+const message = z.strictObject({
+  record_type: z.literal('conversation_message'),
+  ...anchorSchema.shape,
+  sent_at: timestamp,
+  role: z.enum(['user', 'assistant', 'tool', 'system']),
+  text: z.string().max(1_000_000)
+});
+const experience = z.strictObject({
+  record_type: z.literal('experience'),
+  experience_key: key,
+  created_at: timestamp,
+  kind: z.enum(['decision', 'finding', 'experiment', 'hypothesis', 'issue']),
+  status: z.enum(['confirmed', 'tentative', 'open', 'resolved']),
+  title: line,
+  summary: line,
+  rationale: line.optional(),
+  observations: lines.optional(),
+  attempts: lines.optional(),
+  uncertainties: lines.optional(),
+  legacy: z.strictObject({
+    id: idSchema,
+    supersedes: idSchema.optional(),
+    project: line.optional(),
+    tags: lines,
+    unresolved_sources: lines
+  }).optional(),
+  supersedes: idSchema.optional()
+});
+const link = z.strictObject({
+  record_type: z.literal('source_link'),
+  experience_id: idSchema,
+  target: anchorSchema,
+  created_at: timestamp
+});
+
+export const inputSchema = z.discriminatedUnion('record_type', [message, experience, link]);
+const envelope = { schema_version: z.literal(SCHEMA_VERSION), id: idSchema, scope: scopeSchema };
+export const rowSchema = z.discriminatedUnion('record_type', [message, experience, link].map(s => s.extend(envelope)));
+export const digest = data => createHash('sha256').update(data).digest('hex');
+
+const monthFmt = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit' });
+export function monthOf(input) {
+  const parts = Object.fromEntries(monthFmt.formatToParts(new Date(input)).map(p => [p.type, p.value]));
+  const year = parts.year.padStart(4, '0');
+  if (!/^\d{4}$/u.test(year)) throw new Error('Year outside storage range');
+  return year + '-' + parts.month;
+}
+const anchorKey = a => [a.source, a.conversation_id, a.message_id];
+export const messageId = (scope, anchor) => digest(JSON.stringify([scope, 'conversation_message', ...anchorKey(anchor)]));
+function rowId(scope, row) {
+  if (row.record_type === 'conversation_message') return messageId(scope, row);
+  if (row.record_type === 'experience') return digest(JSON.stringify([scope, row.record_type, row.experience_key]));
+  return digest(JSON.stringify([scope, row.record_type, row.experience_id, ...anchorKey(row.target)]));
+}
+export function makeRow(scope, input) {
+  const row = inputSchema.parse(input);
+  return { ...row, schema_version: SCHEMA_VERSION, id: rowId(scopeSchema.parse(scope), row), scope };
+}
+export function parseRow(value, scope, month) {
+  const row = rowSchema.parse(value);
+  if (row.scope !== scope || row.id !== rowId(scope, row) || month !== monthOf(row.sent_at ?? row.created_at)) {
+    throw new Error('Record identity, scope or month does not match storage');
+  }
+  return row;
+}

@@ -1,0 +1,19 @@
+{
+  "models": [
+    {
+      "provider": "ollama",
+      "name": "qwen",
+      "model": "qwen3-embedding:0.6b",
+      "url": "http://127.0.0.1:11434",
+      "dimensions": 1024
+    },
+    {
+      "provider": "ruri-v3",
+      "name": "ruri",
+      "python": "/path/to/dedicated/venv/bin/python",
+      "checkpoint": "/path/to/local/ruri-v3-310m/snapshot",
+      "revision": "replace-with-pinned-checkpoint-revision",
+      "dimensions": 768
+    }
+  ]
+}
