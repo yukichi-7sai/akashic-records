@@ -6,12 +6,12 @@ const projectOf = row => row.project ?? row.legacy?.project;
 const tagsOf = row => row.tags ?? row.legacy?.tags ?? [];
 
 export function documentText(row) {
-  if (row.record_type === 'conversation_message') return row.text;
+  if (row.record_type === 'conversation_message') return [row.text, row.conversation_title].filter(Boolean).join('\n');
   return [
     row.title, row.summary, row.rationale, ...(row.observations ?? []), ...(row.attempts ?? []),
     ...(row.uncertainties ?? []), projectOf(row), ...tagsOf(row), row.applies_to,
     ...(row.rejected_alternatives ?? []).flatMap(item => [item.option, item.reason]),
-    row.outcome, row.verification, ...(row.legacy?.unresolved_sources ?? [])
+    row.outcome, row.verification, row.revision_reason, ...(row.legacy?.unresolved_sources ?? [])
   ].filter(Boolean).join('\n');
 }
 

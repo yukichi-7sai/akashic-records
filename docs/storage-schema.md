@@ -33,3 +33,9 @@
 - `verification_status` は untested / passed / failed / inconclusive。`verification` に試験内容・結果、`verified_at` に最終確認時刻を記録する。
 - `search_records` は `scope` と、`query` または `filters` を受け付ける。併用も可能。条件のみなら新しい順で、`limit` は会話と経験それぞれ1〜20件（既定5件）。
 - `filters` は AND 条件。`record_type`、`kind`、`status`、`implementation_status`、`verification_status`、`role`、`source`、`conversation_id` は完全一致。`project`、`tag`（一つ）、`applies_to` はNFKC正規化と小文字化を行って一致を比べる。`from` と `through` は両端を含み、発言・作成時刻で絞る。日付だけなら日本時間の1日、時刻付きならタイムゾーンを指定する。
+
+## 会話の前後と訂正
+
+- `read_context({scope, id, before, after})` の `id` は検索結果の内部ID。書庫、ソース、会話IDがすべて同じ発言を月をまたいで読む。前後は各0〜20件、既定3件。全発言に `sequence` があればその順、欠ければ発言時刻順。同時刻は原本順を保つ。`parent_message_id` は元の分岐元IDで、前後の一覧は別の枝も含み得る。`conversation_title`、`device`、`model` も記録できる。
+- 訂正時は新しい `experience_key`、直前の内部IDを示す `supersedes`、任意の `revision_reason` を使う。`read_history({scope, id, offset, limit})` はどの版からも初版から順に返す。既定10版、最大50版。`next_offset` が null なら終端。
+- `read_sources` と履歴の `sources` は各版に直接付いたものだけ。出典未収録なら `message` は null。古い根拠を新しい結論へ自動では引き継がない。

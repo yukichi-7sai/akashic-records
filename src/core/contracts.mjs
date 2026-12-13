@@ -14,6 +14,8 @@ export const filtersSchema = z.strictObject({
   verification_status: experience.shape.verification_status,
   source: key.optional(),
   conversation_id: key.optional(),
+  device: key.optional(),
+  model: key.optional(),
   role: message.shape.role.optional(),
   from: dateOrTime.optional(),
   through: dateOrTime.optional()
@@ -23,4 +25,9 @@ export const searchInput = z.strictObject({
   limit: z.int().min(1).max(20).default(5)
 }).refine(v => v.query || Object.values(v.filters ?? {}).some(x => x !== undefined), 'Provide a query or a filter');
 export const readInput = z.strictObject({ scope: scopeSchema, id: idSchema });
+export const contextInput = readInput.extend({
+  before: z.int().min(0).max(20).default(3), after: z.int().min(0).max(20).default(3)
+});
+export const page = { offset: z.int().min(0).default(0), limit: z.int().min(1).max(50).default(10) };
+export const historyInput = readInput.extend(page);
 export const appendInput = z.strictObject({ scope: scopeSchema, record: inputSchema });

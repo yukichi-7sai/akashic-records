@@ -23,12 +23,13 @@ async function attach(root, permissions, modern = false) {
   return client;
 }
 const call = (client, name, args) => client.callTool({ name, arguments: args }, { timeout: 5000 });
+const readTools = ['read_context', 'read_history', 'read_record', 'read_sources', 'search_records'];
 
 test('actual stdio MCP can append and search, with unauthorized scopes rejected', async t => {
   const client = await attach(setup(t), ['--read', 'sample', '--write', 'sample']);
   try {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(x => x.name).sort(), ['append_record', 'read_record', 'read_sources', 'search_records']);
+    assert.deepEqual(tools.map(x => x.name).sort(), ['append_record', ...readTools]);
     const msg = { record_type: 'conversation_message', source: 'fixture', conversation_id: 'test',
       message_id: 'message', sent_at: '2026-02-01T07:15:00Z', role: 'user', text: '青空と風。' };
     const note = { record_type: 'experience', experience_key: 'note', created_at: '2026-02-01T07:20:00Z',
@@ -51,6 +52,10 @@ test('actual stdio MCP can append and search, with unauthorized scopes rejected'
     assert.equal(filtered.structuredContent.result.experiences[0].project, '空模様');
     assert.deepEqual(filtered.structuredContent.result.conversations, []);
     assert.equal((await call(client, 'read_sources', { scope: 'sample', id })).structuredContent.result[0].message.text, msg.text);
+    const context = await call(client, 'read_context', { scope: 'sample', id: a.structuredContent.result.id });
+    assert.equal(context.structuredContent.result.anchor.text, msg.text);
+    const history = await call(client, 'read_history', { scope: 'sample', id });
+    assert.equal(history.structuredContent.result.versions[0].sources[0].message.text, msg.text);
     assert.equal((await call(client, 'search_records', { scope: 'not-allowed', query: '青空' })).isError, true);
   } finally { await client.close(); }
 });
@@ -58,6 +63,6 @@ test('actual stdio MCP can append and search, with unauthorized scopes rejected'
 test('read-only MCP process on 2026-07-28 does not advertise an append tool', async t => {
   const client = await attach(setup(t), ['--read', 'sample'], true);
   try {
-    assert.deepEqual((await client.listTools()).tools.map(x => x.name).sort(), ['read_record', 'read_sources', 'search_records']);
+    assert.deepEqual((await client.listTools()).tools.map(x => x.name).sort(), readTools);
   } finally { await client.close(); }
 });

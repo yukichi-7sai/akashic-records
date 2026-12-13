@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { createIndex } from './index.mjs';
 import { derivedPath } from './index-storage.mjs';
-import { messageId, scopeSchema } from './schema.mjs';
-import { appendInput, readInput, searchInput } from './contracts.mjs';
+import { scopeSchema } from './schema.mjs';
+import { appendInput, contextInput, historyInput, readInput, searchInput } from './contracts.mjs';
+import { context, history, sources } from './references.mjs';
 import { openStore } from './store.mjs';
 
 export { readInput, searchInput } from './contracts.mjs';
@@ -19,6 +20,13 @@ export function createBackend({ dataRoot, indexRoot, models = [] }) {
     function allow(scopes, scope) {
       if (!scopes.has(scopeSchema.parse(scope))) throw new Error('Scope is not authorized');
     }
+    function readOperation(schema, operation) {
+      return input => {
+        const request = schema.parse(input);
+        allow(readScopes, request.scope);
+        return operation(store.snapshot(request.scope), request);
+      };
+    }
     return Object.freeze({
       readable: readScopes.size > 0,
       writable: writeScopes.size > 0,
@@ -27,20 +35,10 @@ export function createBackend({ dataRoot, indexRoot, models = [] }) {
         allow(readScopes, scope);
         return index.search(scope, store.snapshot(scope), options);
       },
-      get(input) {
-        const { scope, id } = readInput.parse(input);
-        allow(readScopes, scope);
-        return store.snapshot(scope).rows.get(id) ?? null;
-      },
-      sources(input) {
-        const { scope, id } = readInput.parse(input);
-        allow(readScopes, scope);
-        const { rows } = store.snapshot(scope);
-        if (rows.get(id)?.record_type !== 'experience') return [];
-        return [...rows.values()].filter(r => r.record_type === 'source_link' && r.experience_id === id).map(link => ({
-          link, message: rows.get(messageId(scope, link.target)) ?? null
-        }));
-      },
+      get: readOperation(readInput, ({ rows }, { id }) => rows.get(id) ?? null),
+      sources: readOperation(readInput, sources),
+      context: readOperation(contextInput, context),
+      history: readOperation(historyInput, history),
       append(input) {
         const { scope, record } = appendInput.parse(input);
         allow(writeScopes, scope);

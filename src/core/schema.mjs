@@ -13,6 +13,11 @@ export const message = z.strictObject({
   record_type: z.literal('conversation_message'),
   ...anchorSchema.shape,
   sent_at: timestamp,
+  sequence: z.int().nonnegative().optional(),
+  parent_message_id: key.optional(),
+  conversation_title: key.optional(),
+  device: key.optional(),
+  model: key.optional(),
   role: z.enum(['user', 'assistant', 'tool', 'system']),
   text: z.string().max(1_000_000)
 });
@@ -33,6 +38,7 @@ export const experience = z.strictObject({
   verification_status: z.enum(['untested', 'passed', 'failed', 'inconclusive']).optional(),
   verification: line.optional(),
   verified_at: timestamp.optional(),
+  revision_reason: line.optional(),
   rationale: line.optional(),
   observations: lines.optional(),
   attempts: lines.optional(),
