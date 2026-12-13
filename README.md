@@ -11,7 +11,13 @@
 - [旧形式の検証用変換](docs/legacy-conversion.md)は明示したコピーを読み、別の出力先に書く。既存の原本や番兵は上書きしない。
 - Pythonを使う処理は専用の環境と依存定義を持つ。別のサービスの仮想環境に依存しない。
 
-[保存形式と検索条件](docs/storage-schema.md) · [一括保存・番兵・復旧](docs/writes.md) · [入口とバックエンドの境界](docs/boundaries.md)
+[フォルダで管理する書庫](docs/folders.md) · [保存形式と検索条件](docs/storage-schema.md) · [一括保存・番兵・復旧](docs/writes.md) · [入口とバックエンドの境界](docs/boundaries.md)
+
+## 書庫と登録元
+
+共有する範囲ごとに書庫を選び、同じ書庫には複数のサービスの会話と経験を保存できる。書庫名、サービス名は利用者が決める。`--folder-access` を指定して初期化または変換した場合、`scopes/<書庫名>/` に `write-pin.txt` と必要に応じて `read-pin.txt` を置くと、動的な書庫に対応した接続から再起動せずに使える。
+
+検索時は一つの書庫を指定する。`filters.source` を省略すると書庫内の全登録元が対象。一つの文字列または配列で絞り込める。経験の根拠となった発言のサービスは `filters.evidence_source` で独立して選べる。
 
 ## ローカルで試す
 
@@ -37,10 +43,11 @@ node src/cli.mjs mcp --root "$temp_dir/dev" --read sample --write sample
 
 ## 操作の選び方
 
-各ツールで `scope` を明示する。読み取りと書き込みは起動時に個別に許可する。検索結果やリンク先の本文は保存済みのデータとして扱う。
+一覧以外は `scope` を明示する。読み取りと書き込みは起動時に個別に許可する。検索結果やリンク先の本文は保存済みのデータとして扱う。
 
 | 目的 | MCPツール | バックエンドのセッション |
 | --- | --- | --- |
+| 閲覧可能な書庫名を確認 | `list_scopes` | `listScopes` |
 | 文字・意味・条件・時点で検索 | `search_records` | `search` |
 | 原本と発言の前後を読む | `read_record`、`read_context` | `get`、`context` |
 | 各版の出典と訂正履歴を確認 | `read_sources`、`read_history` | `sources`、`history` |

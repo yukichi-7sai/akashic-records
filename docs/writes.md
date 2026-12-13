@@ -2,6 +2,8 @@
 
 `append_record` は単一レコードの追記、`append_messages` は一つの会話の発言を1〜500件（リクエストのJSONで8 MiBまで）まとめて追記する。次は初回の入力例。
 
+[フォルダ管理](folders.md)の場合、書き込み用の `pin` を `scope` と同じ階層に指定する。読み取りPINがある場合は番兵取得時に `read_pin` を指定する。書庫を統合しても番兵は登録元と会話IDごとに独立する。
+
 ```json
 {
   "scope": "sample", "source": "demo", "conversation_id": "garden",
