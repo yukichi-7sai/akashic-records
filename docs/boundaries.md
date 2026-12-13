@@ -8,6 +8,7 @@ flowchart LR
     H --> P["Streamable HTTP・Bearer認証"]
     T --> M["MCP adapter"]
     P --> M
+    M --> K["同梱スキルの配布"]
     C["CLI・テスト"] --> B["Backend API"]
     M --> B
     B --> W["記録サービス"]
@@ -21,7 +22,7 @@ flowchart LR
 
 | 層 | 担当 | 担当しないこと |
 | --- | --- | --- |
-| MCPアダプター | ツールの公開、引数と結果の形式、許可済みの呼び出し元コンテキストを渡す | 原本・索引を直接開く、検索モデルを選び直す |
+| MCPアダプター | ツールと同梱スキルの公開、引数と結果の形式、許可済みの呼び出し元コンテキストを渡す | 原本・索引を直接開く、検索モデルを選び直す |
 | 記録 | 書き込み範囲を確認し、スキーマ検証、重複判定、JSONLの保存を確定する | モデルを起動する、ベクトル索引の完了を待つ |
 | 索引 | 確定済み原本から派生データを作る。世代・対象・進捗を分けて扱う | 原本を変更する、原本の保存成功を決める |
 | 検索・参照 | 閲覧可能な区画だけで候補を選定し、種類別に結果を返し、原本を読み直す | 原本を書き換える、要求された区画を無条件に許可する |
@@ -40,3 +41,11 @@ flowchart LR
 - `src/mcp/adapter.mjs` の `createMcpServer(session)` はツールの登録と応答形式を担当する。ツールの表示制御と実際の権限検査は独立している。
 - `src/mcp/stdio.mjs` が標準入出力とプロセス終了を扱う。起動引数で許可したセッションを使う。
 - `src/mcp/http-access.mjs` は起動時に権限設定とトークンを検査し、認証主体ごとにバックエンドのセッションを分ける。`src/mcp/http.mjs` はHTTPリクエストごとに認証し、対応するセッションでMCPサーバーを作る。クライアント切断時に共有バックエンドを閉じない。HTTP待受の停止後、CLIが索引更新を待ってバックエンドを閉じる。[HTTPの設定](http.md)
+
+## Skills over MCP
+
+両方の入口で `createMcpServer` がセッションの `readable` と `writable` に対応するカタログを選び、[MCP Skills 拡張](https://skills.extensions.modelcontextprotocol.io/)（`io.modelcontextprotocol/skills`）を登録する。ツールを使うクライアントは、拡張に未対応でも従来の手順で接続できる。[権限ごとの一覧とローカル配置](../README.md#接続に合わせて使う)
+
+- `src/mcp/skills.mjs` はMCP起動時にモジュールの場所を基準にファイルを読む。配布対象は指定した3フォルダの `SKILL.md` と `agents/openai.yaml` のみ。追加ファイルや書庫を走査しない。必須ファイルの欠落、リンク、スキル定義の不備などでカタログを作れない場合は起動を中止する。同梱ファイルを復元して再起動する。
+- 読み取り、書き込み、両方の3種類を起動時にメモリ上で作り、HTTPリクエスト間でも同じ内容を使う。各カタログには配布するファイルだけを含める。`skills/list`、`skills/get`、通常の `resources/list`、`resources/directory/read`、`resources/read` が同じ範囲を参照する。クライアントが送るURIをファイルパスに変換しない。
+- [TypeScript SDKのサーバー拡張](https://ts.sdk.modelcontextprotocol.io/v2/servers/skills) が各ファイルのサイズとSHA-256ダイジェストを含む一覧を作る。クライアントは `skills/list` または `skills/get` の内容と取得したファイルを照合し、利用時の承認を扱う。配布ファイルに書庫名やPIN、トークンを埋め込まない。

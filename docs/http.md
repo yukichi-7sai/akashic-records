@@ -17,7 +17,11 @@ node src/cli.mjs http --root "$demo_dir/records" --read sample --token-file "$de
 
 MCPクライアントの接続方式に Streamable HTTP を選び、起動時に標準出力へ1行だけ出るJSONの `url` を設定する。Bearerトークンの欄に `reader.token` の内容を設定する。HTTPヘッダーを直接設定するクライアントでは `Authorization` に `Bearer` と空白を付けたトークンを渡す。クライアントの秘密情報管理機能を使い、URL、コマンド引数、会話本文、リポジトリに値を書かない。
 
-`tools/list` で読み取り用の9ツールを確認する。`search_records` を `{"scope":"sample","query":"花壇"}` で呼ぶと会話と経験が各1件返る。接続確認にはMCPクライアントを使う。ブラウザーからのGETや専用のヘルスチェック用URLは提供していない。試験が済んだら Ctrl+C で停止し、試験用トークンも含めて一時ディレクトリを片付ける。
+`tools/list` で読み取り用の9ツールを確認する。`search_records` を `{"scope":"sample","query":"花壇"}` で呼ぶと会話と経験が各1件返る。接続確認にはMCPクライアントを使う。ブラウザーからのGETや専用のヘルスチェック用URLは提供していない。
+
+[Skills over MCP](../README.md#接続に合わせて使う) 対応クライアントでは、同じURLとBearerトークンで `skills/list` に検索用の1件だけが出る。`skills/get` で `skill://akashic-records-search/SKILL.md` の情報を取得し、`resources/read` で同じURIの本文を取得できる。記録用のスキルはURIを直接指定しても取得できない。
+
+試験が済んだら Ctrl+C で停止し、試験用トークンも含めて一時ディレクトリを片付ける。
 
 ## 起動と権限
 
