@@ -1,0 +1,18 @@
+{
+  "clients": [
+    {
+      "tokenFile": "garden-reader.token",
+      "read": ["Garden"]
+    },
+    {
+      "tokenFile": "garden-editor.token",
+      "read": ["Garden"],
+      "write": ["Garden"]
+    },
+    {
+      "tokenFile": "studio-reader.token",
+      "read": ["Studio"]
+    }
+  ],
+  "allowedOrigins": []
+}

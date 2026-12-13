@@ -37,6 +37,8 @@ node src/cli.mjs init --folder-access --root "$record_root"
 
 ## 接続範囲
 
+以下は標準入出力の例。[HTTPで接続する場合](http.md)も、トークンごとの `read` と `write` に同じ書庫名を指定する。HTTPからも書庫の追加とPINの変更を次の操作で確認できる。
+
 通常はペルソナごとに接続を分ける。以下の接続は Garden だけを扱う。別の書庫の正しいPINを持っていても使えない。
 
 ```sh

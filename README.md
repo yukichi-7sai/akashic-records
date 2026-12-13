@@ -4,14 +4,14 @@
 
 ## 状態
 
-開発版。CLIとMCPの標準入出力（stdio）から同じバックエンドを使う。HTTP待受、ログイン、常駐化、自動移行は含まない。
+開発版。CLI、MCPの標準入出力（stdio）、MCPのStreamable HTTPから同じバックエンドを使う。HTTPは明示的に起動したときだけループバックで待ち受ける。外部公開、常駐化、自動移行は含まない。
 
 - 稼働中のサービス、接続設定、既存の原本と索引は開発に使わない。
 - 最初は人工の会話と経験メモだけを使い、開発専用のデータと索引で動作を確認する。
 - [旧形式の検証用変換](docs/legacy-conversion.md)は明示したコピーを読み、別の出力先に書く。既存の原本や番兵は上書きしない。
 - Pythonを使う処理は専用の環境と依存定義を持つ。別のサービスの仮想環境に依存しない。
 
-[フォルダで管理する書庫](docs/folders.md) · [保存形式と検索条件](docs/storage-schema.md) · [一括保存・番兵・復旧](docs/writes.md) · [入口とバックエンドの境界](docs/boundaries.md)
+[HTTPで接続する](docs/http.md) · [フォルダで管理する書庫](docs/folders.md) · [保存形式と検索条件](docs/storage-schema.md) · [一括保存・番兵・復旧](docs/writes.md) · [入口とバックエンドの境界](docs/boundaries.md)
 
 ## 書庫と登録元
 
@@ -40,6 +40,16 @@ node src/cli.mjs mcp --root "$temp_dir/dev" --read sample --write sample
 ```
 
 最後の行はMCPクライアントが起動するコマンドの例で、直接実行すると標準入力からのMCP接続を待つ。書き込み不要なら `--write sample` は付けない。レコードの入力形式は [合成データのテスト](test/mcp.test.mjs)を参照。HTTP待受・外部データ送信は行わない。
+
+### HTTPから使う
+
+[HTTPの準備と接続確認](docs/http.md)に従い、専用のBearerトークンファイルを用意する。同じツールを読み取り専用で使う場合の例。起動時に接続用のURLが表示される。
+
+```sh
+node src/cli.mjs http --root "$temp_dir/dev" --read sample --token-file "$token_file" --port 0
+```
+
+一つのURLで複数のペルソナを扱う場合は [設定例](examples/http.example.json) のようにトークンごとに読み書きできる書庫を指定する。書庫側のPIN検査はstdioと共通。
 
 ## 操作の選び方
 
