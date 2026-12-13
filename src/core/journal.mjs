@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { digest, idSchema, key, parseRow, scopeSchema } from './schema.mjs';
+import { isAccessFile } from './access.mjs';
 
 export const monthFile = /^\d{4}-(?:0[1-9]|1[0-2])\.jsonl$/u;
 export const checkpointFile = '.checkpoints.jsonl';
@@ -83,7 +84,7 @@ export function manifest(dir) {
   if (stat(join(dir, journal))) throw new Error('Pending append needs recovery');
   const files = new Map();
   for (const name of readdirSync(dir).sort()) {
-    if (name.startsWith('.') && name !== checkpointFile) continue;
+    if (isAccessFile(name) || (name.startsWith('.') && name !== checkpointFile)) continue;
     if (!monthFile.test(name) && name !== checkpointFile) throw new Error('Unexpected file in record scope');
     const s = regular(join(dir, name));
     if (!s || s.size > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Invalid file size');

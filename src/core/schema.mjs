@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 export const SCHEMA_VERSION = 1;
-export const scopeSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u);
+export const scopeSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u)
+  .refine(name => !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/iu.test(name), 'Reserved path component');
 export const idSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 export const key = z.string().min(1).max(512).regex(/^[^\u0000-\u001f\u007f]+$/u);
 export const timestamp = z.iso.datetime({ offset: true }).refine(value => Number.isFinite(Date.parse(value)));

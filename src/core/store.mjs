@@ -8,16 +8,17 @@ import {
 
 const marker = '.akashic-records-dev';
 const signature = 'akashic-records development store v1\n';
+const folderSignature = 'akashic-records folder access v1\n';
 function directory(path) {
   const stat = lstatSync(path);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Expected a real directory');
 }
-export function initializeStore(location) {
+export function initializeStore(location, { folderAccess = false } = {}) {
   const path = resolve(location);
   const root = join(realpathSync(dirname(path)), basename(path));
   // Intentionally refuse all preexisting paths, even empty directories.
   mkdirSync(root, { mode: 0o700 });
-  writeFileSync(join(root, marker), signature, { mode: 0o600, flag: 'wx' });
+  writeFileSync(join(root, marker), folderAccess ? folderSignature : signature, { mode: 0o600, flag: 'wx' });
   mkdirSync(join(root, 'scopes'), { mode: 0o700 });
   return root;
 }
@@ -97,12 +98,14 @@ export function openStore(location) {
   const chosen = resolve(location);
   directory(chosen);
   const root = realpathSync(chosen);
-  if (privateRead(join(root, marker)) !== signature) throw new Error('Not an isolated development store');
+  const value = privateRead(join(root, marker));
+  const folderAccess = value === folderSignature;
+  if (!folderAccess && value !== signature) throw new Error('Not an initialized record store');
   const scopes = join(root, 'scopes');
   directory(scopes);
   function scopePath(scope, create = false) {
     const path = join(scopes, scopeSchema.parse(scope));
-    if (create) {
+    if (create && !folderAccess) {
       try { mkdirSync(path, { mode: 0o700 }); syncDirectory(scopes); } catch (e) { if (e.code !== 'EEXIST') throw e; }
     }
     try { directory(path); } catch (e) { if (!create && e.code === 'ENOENT') return null; throw e; }
@@ -119,9 +122,10 @@ export function openStore(location) {
   // Reconstructible ID lookup for a long-lived writer. Never cache returned read
   // snapshots or trust this cache after another writer or an external edit.
   const writers = new Map();
-  function commit(scope, records, checkpoint) {
+  function commit(scope, records, checkpoint, authorize) {
     const dir = scopePath(scope, true);
     return withWriter(dir, () => {
+      authorize();
       recoverPending(dir, scope);
       const state = manifest(dir);
       let writer = writers.get(scope);
@@ -170,6 +174,7 @@ export function openStore(location) {
         }
       }
       if (additions.size) {
+        authorize();
         writers.delete(scope);
         commitSegments(dir, scope, state.files, additions);
         for (const row of fresh) rows.set(row.id, row);
@@ -180,15 +185,15 @@ export function openStore(location) {
       return { written: fresh.length, skipped: records.length - fresh.length };
     });
   }
-  function append(scope, input) {
+  function append(scope, input, authorize = () => {}) {
     const row = makeRow(scope, input);
-    const { skipped } = commit(scope, [row]);
+    const { skipped } = commit(scope, [row], undefined, authorize);
     return { row: structuredClone(row), duplicate: Boolean(skipped) };
   }
-  function appendMessages(input) {
+  function appendMessages(input, authorize = () => {}) {
     const { scope, source, conversation_id, messages, checkpoint } = batchInput.parse(input);
     const records = messages.map(m => makeRow(scope, { record_type: 'conversation_message', source, conversation_id, ...m }));
-    return commit(scope, records, checkpoint);
+    return commit(scope, records, checkpoint, authorize);
   }
   function checkpoint(input) {
     return snapshot(input.scope).checkpoints.get(conversationKey(input))?.new_message_id ?? null;
@@ -203,5 +208,5 @@ export function openStore(location) {
       return { recovered };
     }, options);
   }
-  return { dataRoot: root, snapshot, current, append, appendMessages, checkpoint, recover };
+  return { dataRoot: root, folderAccess, snapshot, current, append, appendMessages, checkpoint, recover };
 }

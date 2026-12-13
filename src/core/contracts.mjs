@@ -4,6 +4,9 @@ import { experience, idSchema, inputSchema, key, message, recordLink, scopeSchem
 const querySchema = z.string().trim().min(1).max(500).refine(q => !q.includes('\0'));
 const dateOrTime = z.union([z.iso.date(), timestamp]);
 const sourceFilter = z.union([key, z.array(key).min(1).max(64)]);
+const readAccess = { scope: scopeSchema, read_pin: z.string().optional().describe('Read PIN for this scope, if required.') };
+const writeAccess = { ...readAccess, pin: z.string().optional().describe('Write PIN for the selected folder, including leading zeroes.') };
+export const listInput = z.strictObject({ read_pins: z.record(scopeSchema, z.string()).optional() });
 export const filtersSchema = z.strictObject({
   record_type: z.enum(['conversation_message', 'experience']).optional(),
   project: key.optional(),
@@ -32,10 +35,10 @@ export const filtersSchema = z.strictObject({
   through: dateOrTime.optional()
 });
 export const searchInput = z.strictObject({
-  scope: scopeSchema, query: querySchema.optional(), filters: filtersSchema.optional(), as_of: dateOrTime.optional(),
+  ...readAccess, query: querySchema.optional(), filters: filtersSchema.optional(), as_of: dateOrTime.optional(),
   limit: z.int().min(1).max(20).default(5)
 }).refine(v => v.query || v.as_of || Object.values(v.filters ?? {}).some(x => x !== undefined), 'Provide a query, a time or a filter');
-export const readInput = z.strictObject({ scope: scopeSchema, id: idSchema, as_of: dateOrTime.optional() });
+export const readInput = z.strictObject({ ...readAccess, id: idSchema, as_of: dateOrTime.optional() });
 export const contextInput = readInput.extend({
   before: z.int().min(0).max(20).default(3), after: z.int().min(0).max(20).default(3)
 });
@@ -47,13 +50,16 @@ export const relatedInput = readInput.extend({
   relation: z.enum([...recordLink.shape.relation.options, 'source', 'supersedes', 'reply_to']).optional()
 });
 export const timelineInput = z.strictObject({
-  ...page, scope: scopeSchema, query: querySchema.optional(), filters: filtersSchema.optional(),
+  ...page, ...readAccess, query: querySchema.optional(), filters: filtersSchema.optional(),
   as_of: dateOrTime.optional(), related_to: idSchema.optional(),
   include_revisions: z.boolean().default(true), order: z.enum(['asc', 'desc']).default('asc')
 });
-export const appendInput = z.strictObject({ scope: scopeSchema, record: inputSchema });
-export const checkpointInput = z.strictObject({ scope: scopeSchema, source: key, conversation_id: key });
+export const appendInput = z.strictObject({ ...writeAccess, record: inputSchema });
+export const checkpointInput = z.strictObject({ ...readAccess, source: key, conversation_id: key });
 export const batchInput = checkpointInput.extend({
+  ...writeAccess,
   messages: z.array(message.omit({ record_type: true, source: true, conversation_id: true })).min(1).max(500),
   checkpoint: z.strictObject({ expected_message_id: key.nullable(), new_message_id: key }).optional()
-}).refine(request => Buffer.byteLength(JSON.stringify(request)) <= 8 * 1024 * 1024, 'Batch exceeds 8 MiB');
+}).refine(({ scope, source, conversation_id, messages, checkpoint }) =>
+  Buffer.byteLength(JSON.stringify({ scope, source, conversation_id, messages, checkpoint })) <= 8 * 1024 * 1024,
+  'Batch exceeds 8 MiB');
