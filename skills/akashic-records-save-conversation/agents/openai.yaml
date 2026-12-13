@@ -1,0 +1,3 @@
+interface:
+  display_name: "Akashic Records 会話の保存"
+  short_description: "会話の原文と発言IDを保ち、確認した範囲だけを差分保存する"

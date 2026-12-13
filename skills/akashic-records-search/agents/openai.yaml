@@ -1,0 +1,3 @@
+interface:
+  display_name: "Akashic Records 検索"
+  short_description: "会話や経験を読み取り専用で検索し、出典と変更の経緯を確かめる"

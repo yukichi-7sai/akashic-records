@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -24,6 +24,47 @@ async function attach(root, permissions, modern = false) {
 }
 const call = (client, name, args) => client.callTool({ name, arguments: args }, { timeout: 5000 });
 const readTools = ['list_scopes', 'read_checkpoint', 'read_context', 'read_history', 'read_record', 'read_related', 'read_sources', 'read_timeline', 'search_records'];
+
+test('the three skill examples work together when the experience precedes the daily conversation import', async t => {
+  function example(skill) {
+    const file = new URL('../skills/akashic-records-' + skill + '/SKILL.md', import.meta.url);
+    const [, block] = readFileSync(file, 'utf8').match(/^```json\r?\n([\s\S]*?)\r?\n```/mu) ?? [];
+    assert.ok(block, 'Missing MCP example in ' + skill);
+    return JSON.parse(block);
+  }
+  const note = example('save-experience');
+  const batch = example('save-conversation');
+  const search = example('search');
+  const { scope, source, conversation_id, messages } = batch.arguments;
+  const decision = messages.find(message => message.role === 'user');
+  const root = setup(t);
+  const editor = await attach(root, ['--read', scope, '--write', scope]);
+  let reader;
+  try {
+    reader = await attach(root, ['--read', scope]);
+    const saved = await editor.callTool(note);
+    const { id } = saved.structuredContent.result;
+    const group = { scope, source, conversation_id };
+    const checkpoint = async () => (await call(editor, 'read_checkpoint', group)).structuredContent.result.message_id;
+    const sources = async () => (await call(reader, 'read_sources', { scope, id })).structuredContent.result;
+    await call(editor, 'append_record', { scope, record: {
+      record_type: 'source_link', experience_id: id, created_at: note.arguments.record.created_at,
+      target: { source, conversation_id, message_id: decision.message_id }
+    } });
+    assert.equal((await sources())[0].message, null);
+    assert.deepEqual((await reader.callTool(search)).structuredContent.result.experiences.map(r => r.id), [id]);
+    assert.equal(await checkpoint(), null);
+    assert.equal((await editor.callTool(batch)).structuredContent.result.written, messages.length);
+    assert.equal(await checkpoint(), messages.at(-1).message_id);
+    assert.equal((await editor.callTool(batch)).structuredContent.result.skipped, messages.length);
+    const [{ message }] = await sources();
+    assert.equal(message.text, decision.text);
+    const context = (await call(reader, 'read_context', { scope, id: message.id })).structuredContent.result;
+    assert.equal(context.before[0].text, messages[0].text);
+  } finally {
+    await Promise.all([editor.close(), reader?.close()]);
+  }
+});
 
 test('actual stdio MCP can append and search, with unauthorized scopes rejected', async t => {
   const client = await attach(setup(t), ['--read', 'sample', '--write', 'sample']);
