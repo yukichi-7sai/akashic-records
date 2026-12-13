@@ -11,11 +11,15 @@ test('core is independent of transports and concrete model providers', () => {
   }
 });
 
-test('MCP registration only depends on public contracts and a supplied session', () => {
+test('MCP registration only depends on public contracts, bundled skills and a supplied session', () => {
   const adapter = source('mcp/adapter.mjs');
+  const skills = source('mcp/skills.mjs');
   const imports = [...adapter.matchAll(/from ['"]([^'"]+)['"]/gu)].map(match => match[1]);
-  assert.deepEqual(imports.sort(), ['../core/contracts.mjs', '@modelcontextprotocol/server'].sort());
-  assert.doesNotMatch(adapter, /process\.|serveStdio|dataRoot|indexRoot/u);
+  assert.deepEqual(imports.sort(), ['../core/contracts.mjs', './skills.mjs', '@modelcontextprotocol/server'].sort());
+  for (const text of [adapter, skills]) {
+    assert.doesNotMatch(text, /process\.|serveStdio|dataRoot|indexRoot|http-access|\.\.\/(providers|legacy)/u);
+  }
+  assert.doesNotMatch(skills, /\.\.\/core\//u);
 });
 
 test('both transports use the same MCP factory without importing storage or providers', () => {

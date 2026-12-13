@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { checkSkills } from '../test-support/skills.mjs';
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 function setup(t, ...flags) {
@@ -24,6 +25,20 @@ async function attach(root, permissions, modern = false) {
 }
 const call = (client, name, args) => client.callTool({ name, arguments: args }, { timeout: 5000 });
 const readTools = ['list_scopes', 'read_checkpoint', 'read_context', 'read_history', 'read_record', 'read_related', 'read_sources', 'read_timeline', 'search_records'];
+
+test('stdio exposes only the bundled skills for the granted operations', async t => {
+  const root = setup(t);
+  const grants = {
+    reader: ['--read', 'sample'], writer: ['--write', 'sample'], editor: ['--read', 'sample', '--write', 'sample']
+  };
+  for (const modern of [false, true]) {
+    for (const [role, permissions] of Object.entries(grants)) {
+      const client = await attach(root, permissions, modern);
+      try { await checkSkills(client, role, modern); }
+      finally { await client.close(); }
+    }
+  }
+});
 
 test('the three skill examples work together when the experience precedes the daily conversation import', async t => {
   function example(skill) {

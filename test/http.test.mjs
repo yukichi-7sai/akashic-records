@@ -14,6 +14,7 @@ import { createBackend } from '../src/core/backend.mjs';
 import { initializeStore } from '../src/core/store.mjs';
 import { startHttp } from '../src/mcp/http.mjs';
 import { msg, note } from '../test-support/fixture.mjs';
+import { checkSkills } from '../test-support/skills.mjs';
 
 const access = { read: ['garden'], write: ['garden'] };
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
@@ -78,6 +79,31 @@ test('both protocol eras share records, and ending one exchange or listener leav
   assert.equal((await call(modern, 'append_record', { scope, record: note })).structuredContent.result.duplicate, true);
   await Promise.all([http.close(), http.close()]);
   assert.equal(backend.session(access).get({ scope, id }).title, note.title);
+});
+
+test('one HTTP endpoint isolates skill discovery and file access per bearer across protocol versions', async t => {
+  const { credential, file, listen, connect } = fixture(t);
+  const clients = [
+    { role: 'reader', ...credential('reader'), grants: { read: ['garden'] }, tools: reads },
+    { role: 'writer', ...credential('writer'), grants: { write: ['garden'] }, tools: writes },
+    { role: 'editor', ...credential('editor'), grants: access, tools: [...writes, ...reads] }
+  ];
+  const httpConfig = file('skills.json', JSON.stringify({
+    clients: clients.map(({ path, grants }) => ({ tokenFile: path, ...grants }))
+  }));
+  const { url } = await listen({ httpConfig });
+  for (const method of ['skills/list', 'skills/get', 'resources/read']) {
+    const params = method === 'skills/list' ? {} : { uri: 'skill://akashic-records-search/SKILL.md' };
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
+    assert.equal((await exchange(url, { body })).status, 401);
+  }
+  for (const mode of ['legacy', { pin: '2026-07-28' }]) {
+    await Promise.all(clients.map(async ({ role, value, tools }) => {
+      const client = await connect(url, value, mode);
+      await checkSkills(client, role, mode !== 'legacy');
+      assert.deepEqual(await toolNames(client), tools);
+    }));
+  }
 });
 
 test('independent credentials on one endpoint keep tool visibility, scopes and folder PINs separate', async t => {

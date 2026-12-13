@@ -2,9 +2,13 @@ import { McpServer } from '@modelcontextprotocol/server';
 import {
   appendInput, batchInput, checkpointInput, contextInput, historyInput, listInput, readInput, relatedInput, searchInput, timelineInput
 } from '../core/contracts.mjs';
+import { loadSkillCatalogs } from './skills.mjs';
+
+const skillsFor = await loadSkillCatalogs();
 
 export function createMcpServer(session, { logger } = {}) {
   const server = new McpServer({ name: 'akashic-records', version: '0.1.0' }, { logger });
+  skillsFor(session)?.attach(server);
   function tool(name, description, inputSchema, operation, readOnly) {
     server.registerTool(name, { description, inputSchema, annotations: { readOnlyHint: readOnly } }, async input => {
       try {
