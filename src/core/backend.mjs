@@ -23,9 +23,9 @@ export function createBackend({ dataRoot, indexRoot, models = [] }) {
       readable: readScopes.size > 0,
       writable: writeScopes.size > 0,
       async search(input) {
-        const { scope, query, limit } = searchInput.parse(input);
+        const { scope, ...options } = searchInput.parse(input);
         allow(readScopes, scope);
-        return index.search(scope, store.snapshot(scope), query, limit);
+        return index.search(scope, store.snapshot(scope), options);
       },
       get(input) {
         const { scope, id } = readInput.parse(input);

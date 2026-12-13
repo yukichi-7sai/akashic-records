@@ -4,19 +4,19 @@ import { z } from 'zod';
 export const SCHEMA_VERSION = 1;
 export const scopeSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u);
 export const idSchema = z.string().regex(/^[a-f0-9]{64}$/u);
-const key = z.string().min(1).max(512).regex(/^[^\u0000-\u001f\u007f]+$/u);
-const timestamp = z.iso.datetime({ offset: true }).refine(value => Number.isFinite(Date.parse(value)));
+export const key = z.string().min(1).max(512).regex(/^[^\u0000-\u001f\u007f]+$/u);
+export const timestamp = z.iso.datetime({ offset: true }).refine(value => Number.isFinite(Date.parse(value)));
 const line = z.string().min(1).max(20_000).refine(text => !text.includes('\0'));
 const lines = z.array(line).max(32);
 export const anchorSchema = z.strictObject({ source: key, conversation_id: key, message_id: key });
-const message = z.strictObject({
+export const message = z.strictObject({
   record_type: z.literal('conversation_message'),
   ...anchorSchema.shape,
   sent_at: timestamp,
   role: z.enum(['user', 'assistant', 'tool', 'system']),
   text: z.string().max(1_000_000)
 });
-const experience = z.strictObject({
+export const experience = z.strictObject({
   record_type: z.literal('experience'),
   experience_key: key,
   created_at: timestamp,
@@ -24,6 +24,15 @@ const experience = z.strictObject({
   status: z.enum(['confirmed', 'tentative', 'open', 'resolved']),
   title: line,
   summary: line,
+  project: line.optional(),
+  tags: lines.optional(),
+  applies_to: line.optional(),
+  rejected_alternatives: z.array(z.strictObject({ option: line, reason: line })).max(32).optional(),
+  implementation_status: z.enum(['planned', 'in_progress', 'implemented', 'failed', 'rolled_back', 'cancelled']).optional(),
+  outcome: line.optional(),
+  verification_status: z.enum(['untested', 'passed', 'failed', 'inconclusive']).optional(),
+  verification: line.optional(),
+  verified_at: timestamp.optional(),
   rationale: line.optional(),
   observations: lines.optional(),
   attempts: lines.optional(),

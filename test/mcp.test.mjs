@@ -32,7 +32,7 @@ test('actual stdio MCP can append and search, with unauthorized scopes rejected'
     const msg = { record_type: 'conversation_message', source: 'fixture', conversation_id: 'test',
       message_id: 'message', sent_at: '2026-02-01T07:15:00Z', role: 'user', text: '青空と風。' };
     const note = { record_type: 'experience', experience_key: 'note', created_at: '2026-02-01T07:20:00Z',
-      kind: 'finding', status: 'confirmed', title: '青空', summary: '観察の記録。' };
+      kind: 'finding', status: 'confirmed', title: '青空', summary: '観察の記録。', project: '空模様', tags: ['晴れ'] };
     const a = await call(client, 'append_record', { scope: 'sample', record: msg });
     const b = await call(client, 'append_record', { scope: 'sample', record: note });
     assert.equal(a.isError, undefined);
@@ -47,6 +47,9 @@ test('actual stdio MCP can append and search, with unauthorized scopes rejected'
     const response = await call(client, 'search_records', { scope: 'sample', query: '青空' });
     assert.equal(response.structuredContent.result.conversations.length, 1);
     assert.equal(response.structuredContent.result.experiences.length, 1);
+    const filtered = await call(client, 'search_records', { scope: 'sample', filters: { tag: '晴れ' } });
+    assert.equal(filtered.structuredContent.result.experiences[0].project, '空模様');
+    assert.deepEqual(filtered.structuredContent.result.conversations, []);
     assert.equal((await call(client, 'read_sources', { scope: 'sample', id })).structuredContent.result[0].message.text, msg.text);
     assert.equal((await call(client, 'search_records', { scope: 'not-allowed', query: '青空' })).isError, true);
   } finally { await client.close(); }

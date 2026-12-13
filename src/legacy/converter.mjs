@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { digest, idSchema, makeRow, monthOf, scopeSchema } from '../core/schema.mjs';
 import { initializeStore, openStore } from '../core/store.mjs';
 
-const migrationVersion = 1;
+const migrationVersion = 2;
 const stageMarker = '.akashic-legacy-staging';
 const lexical = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const stageSignature = 'akashic-records staged legacy JSONL v1\n';
@@ -101,7 +101,7 @@ function messageInput(old) {
 function experienceInput(old, mapped) {
   const { schema_version: _version, id, supersedes, sources, project, tags, ...record } = old;
   return {
-    record_type: 'experience', experience_key: 'legacy:' + id, ...record,
+    record_type: 'experience', experience_key: 'legacy:' + id, ...record, project, tags,
     legacy: { id, supersedes, project, tags, unresolved_sources: sources },
     ...(supersedes && mapped ? { supersedes: mapped } : {})
   };

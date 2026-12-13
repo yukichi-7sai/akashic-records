@@ -8,7 +8,7 @@ async function main() {
     options: {
       root: { type: 'string' }, 'index-root': { type: 'string' }, read: { type: 'string', multiple: true, default: [] },
       write: { type: 'string', multiple: true, default: [] }, config: { type: 'string' },
-      query: { type: 'string' }
+      query: { type: 'string' }, filters: { type: 'string' }, limit: { type: 'string' }
     }
   });
   const [command] = positionals;
@@ -22,7 +22,7 @@ async function main() {
     return;
   }
   if (!values.read.length && !values.write.length) throw new Error('Provide at least one explicit read or write scope');
-  if (command === 'search' && (values.read.length !== 1 || !values.query)) throw new Error('Search requires one --read scope and a --query');
+  if (command === 'search' && values.read.length !== 1) throw new Error('Search requires one --read scope');
   if (command === 'rebuild' && !values.read.length) throw new Error('Rebuild requires at least one --read scope');
   const { loadModels } = await import('./providers/config.mjs');
   const backend = createBackend({ dataRoot: values.root, indexRoot: values['index-root'], models: values.config ? loadModels(values.config) : [] });
@@ -36,7 +36,9 @@ async function main() {
       return;
     }
     if (command === 'search') {
-      console.log(JSON.stringify(await session.search({ scope: values.read[0], query: values.query })));
+      const filters = values.filters === undefined ? undefined : JSON.parse(values.filters);
+      const limit = values.limit === undefined ? undefined : Number(values.limit);
+      console.log(JSON.stringify(await session.search({ scope: values.read[0], query: values.query, filters, limit })));
       return;
     }
     // This is the composition root; neither storage nor search depends on MCP.

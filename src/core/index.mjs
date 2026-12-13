@@ -1,13 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import { digest } from './schema.mjs';
 import { createVectorStore } from './vector-store.mjs';
+import { documentText as documents, newest as order, normalize, predicate } from './selection.mjs';
 
 const types = ['conversation_message', 'experience'];
-const normalize = text => text.normalize('NFKC').toLowerCase();
-const documents = row => row.record_type === 'experience'
-  ? [row.title, row.summary, row.rationale, ...(row.observations ?? []), ...(row.attempts ?? []), ...(row.uncertainties ?? [])].filter(Boolean).join('\n')
-  : row.text;
-const order = (a, b) => (Date.parse(b.sent_at ?? b.created_at) - Date.parse(a.sent_at ?? a.created_at)) || a.id.localeCompare(b.id);
 function unit(vector, dim) {
   if (!Array.isArray(vector) || vector.length !== dim || !vector.every(Number.isFinite)) throw new Error('Invalid embedding vector');
   const max = vector.reduce((value, next) => Math.max(value, Math.abs(next)), 0);
@@ -74,7 +70,7 @@ export function createIndex({ models = [], derivedPath = ':memory:' } = {}) {
   const cache = new Map();
   function refreshLiteral(scope, { rows, replaced }) {
     const searchable = Array.from(rows.values()).filter(row => types.includes(row.record_type) && !replaced.has(row.id));
-    const version = digest(JSON.stringify(searchable));
+    const version = digest('documents-v2:' + JSON.stringify(searchable));
     if (cache.get(scope)?.version === version) return cache.get(scope);
     const partitions = new Map();
     try {
@@ -129,10 +125,20 @@ export function createIndex({ models = [], derivedPath = ':memory:' } = {}) {
     }
     return states;
   }
-  async function search(scope, snapshot, query, limit) {
+  async function search(scope, snapshot, { query, filters, limit }) {
+    const matches = predicate(filters);
+    if (!query) {
+      const rows = [...snapshot.rows.values()].filter(row => !snapshot.replaced.has(row.id) && matches(row));
+      const select = type => rows.filter(row => row.record_type === type).sort(order).slice(0, limit);
+      return { conversations: select('conversation_message'), experiences: select('experience'), model_status: [] };
+    }
     const index = refreshLiteral(scope, snapshot);
     const model_status = [];
-    const pool = new Map([...index.partitions].map(([type, partition]) => [type, { rows: partition.rows, ranks: [literal(partition, query)] }]));
+    const pool = new Map();
+    for (const [type, partition] of index.partitions) {
+      const rows = new Map([...partition.rows].filter(([, row]) => matches(row)));
+      pool.set(type, { rows, ranks: [literal(partition, query).filter(id => rows.has(id))] });
+    }
     for (const model of providers) {
       try {
         const { key, revision } = await generationOf(model);
@@ -145,10 +151,11 @@ export function createIndex({ models = [], derivedPath = ':memory:' } = {}) {
           model_status.push({ name: model.name, status: 'ready' });
           continue;
         }
-        if (built.chunks.some(c => !c.vector || !pool.get(c.type)?.rows.has(c.id))) throw Error('Invalid derived index');
+        if (built.chunks.some(c => !c.vector || !index.partitions.get(c.type)?.rows.has(c.id))) throw Error('Invalid derived index');
         const q = unit(await model.embedQuery(query, revision), model.dimensions);
         const scored = Object.fromEntries(types.map(type => [type, new Map()]));
         for (const chunk of built.chunks) {
+          if (!pool.get(chunk.type).rows.has(chunk.id)) continue;
           const scores = scored[chunk.type];
           const similarity = dot(chunk.vector, q);
           if (similarity > (scores.get(chunk.id) ?? 0)) scores.set(chunk.id, similarity);

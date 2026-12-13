@@ -73,6 +73,8 @@ test('dry run is read only; reconcile preserves anchors, text and experience rev
   assert.deepEqual(second.legacy.unresolved_sources, ['手元のメモ #1']);
   assert.deepEqual(second.legacy.tags, ['試作']);
   assert.equal(second.legacy.project, '庭園');
+  assert.equal(second.project, '庭園');
+  assert.deepEqual(second.tags, ['試作']);
   assert.doesNotMatch(content, /synthetic-pin|synthetic-index/);
   assert.equal(importLegacy({ ...options, selections: options.selections.slice().reverse(), apply: true }).mode, 'unchanged');
   assert.equal(readFileSync(join(options.output, 'scopes', 'sample', '2026-02.jsonl'), 'utf8'), content);

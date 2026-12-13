@@ -24,3 +24,12 @@
 ## 互換性と試作
 
 まず人工データで読み書き・再構築を確認する。将来のインポートは旧原本の読み取り専用コピーを受け取り、別ディレクトリに出力する。本文・時刻・由来キーの一致、件数、近接する同一IDの区別、訂正先の整合、再実行時の重複なしを検証する。既存形式を読めることと、旧サービスが新形式を読めることは別で、後者は当面保証対象にしない。
+
+## 経験の判断と結果
+
+`project`、`tags`、`applies_to`（適用対象）を任意で指定する。アクセス権を表す `scope` とは独立している。`rationale` は採用理由、`rejected_alternatives` は `{option, reason}` の配列。決定そのものの `status` と実施・検証を分ける。未記録の実施や検証を推測で補わない。
+
+- `implementation_status` は planned / in_progress / implemented / failed / rolled_back / cancelled。`outcome` に実施結果を記録する。
+- `verification_status` は untested / passed / failed / inconclusive。`verification` に試験内容・結果、`verified_at` に最終確認時刻を記録する。
+- `search_records` は `scope` と、`query` または `filters` を受け付ける。併用も可能。条件のみなら新しい順で、`limit` は会話と経験それぞれ1〜20件（既定5件）。
+- `filters` は AND 条件。`record_type`、`kind`、`status`、`implementation_status`、`verification_status`、`role`、`source`、`conversation_id` は完全一致。`project`、`tag`（一つ）、`applies_to` はNFKC正規化と小文字化を行って一致を比べる。`from` と `through` は両端を含み、発言・作成時刻で絞る。日付だけなら日本時間の1日、時刻付きならタイムゾーンを指定する。
