@@ -24,6 +24,9 @@ export const message = z.strictObject({
 export const experience = z.strictObject({
   record_type: z.literal('experience'),
   experience_key: key,
+  source: key.optional(),
+  device: key.optional(),
+  model: key.optional(),
   created_at: timestamp,
   kind: z.enum(['decision', 'finding', 'experiment', 'hypothesis', 'issue', 'preference', 'constraint', 'event']),
   status: z.enum(['confirmed', 'tentative', 'open', 'resolved']),
@@ -96,7 +99,11 @@ const anchorKey = a => [a.source, a.conversation_id, a.message_id];
 export const messageId = (scope, anchor) => digest(JSON.stringify([scope, 'conversation_message', ...anchorKey(anchor)]));
 function rowId(scope, row) {
   if (row.record_type === 'conversation_message') return messageId(scope, row);
-  if (row.record_type === 'experience') return digest(JSON.stringify([scope, row.record_type, row.experience_key]));
+  if (row.record_type === 'experience') {
+    // Older notes have no registering service. Preserve their IDs and inbound links.
+    const identity = row.source === undefined ? [row.experience_key] : [row.source, row.experience_key];
+    return digest(JSON.stringify([scope, row.record_type, ...identity]));
+  }
   if (row.record_type === 'record_link') return digest(JSON.stringify([scope, row.record_type, row.from_id, row.relation, row.to_id]));
   return digest(JSON.stringify([scope, row.record_type, row.experience_id, ...anchorKey(row.target)]));
 }

@@ -54,15 +54,27 @@ function range(from, through) {
 }
 
 // Apply exact field matches before truncating either literal or semantic rankings.
-export function predicate(filters = {}, at = Date.now(), defaultValidity = 'active') {
+export function predicate(filters = {}, { rows, at }, defaultValidity = 'active') {
   const { from, through, tag, project, applies_to, validity, verified_from, verified_through,
-    has_open_items, failed, artifact, month_day, ...exact } = filters;
+    has_open_items, failed, artifact, month_day, source, evidence_source, ...exact } = filters;
+  const registered = source && new Set([source].flat());
+  // Build this from the authorized, time-limited snapshot, not the text index.
+  // Links can arrive after indexing, before their target, and on different revisions.
+  const supported = evidence_source && new Set();
+  if (supported) {
+    const services = new Set([evidence_source].flat());
+    for (const link of rows.values()) {
+      if (link.record_type === 'source_link' && services.has(link.target.source)) supported.add(link.experience_id);
+    }
+  }
   const wanted = validity ?? defaultValidity;
   const recorded = range(from, through);
   const verified = range(verified_from, verified_through);
   const entries = Object.entries(exact).filter(([, value]) => value !== undefined);
   const matches = (text, expected) => text !== undefined && normalize(text) === normalize(expected);
   return row => {
+    if (registered && !registered.has(row.source)) return false;
+    if (supported && !supported.has(row.id)) return false;
     if (!recorded(timeOf(row))) return false;
     if (month_day && new Date(timeOf(row) + 9 * 3600_000).toISOString().slice(5, 10) !== month_day) return false;
     if (row.record_type === 'experience') {

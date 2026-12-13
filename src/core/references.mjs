@@ -109,7 +109,7 @@ export function timeline({ rows, replaced, at }, request) {
   const { query, filters, order, include_revisions, related_to } = request;
   if (related_to && !rows.has(related_to)) return page([], request);
   const ids = related_to && new Set([related_to, ...neighbors(rows, related_to).map(edge => edge.record.id)]);
-  const matches = predicate(filters, at, include_revisions ? 'all' : 'active');
+  const matches = predicate(filters, { rows, at }, include_revisions ? 'all' : 'active');
   const text = query && normalize(query);
   const items = [];
   for (const record of rows.values()) {

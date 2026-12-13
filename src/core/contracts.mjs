@@ -3,6 +3,7 @@ import { experience, idSchema, inputSchema, key, message, recordLink, scopeSchem
 
 const querySchema = z.string().trim().min(1).max(500).refine(q => !q.includes('\0'));
 const dateOrTime = z.union([z.iso.date(), timestamp]);
+const sourceFilter = z.union([key, z.array(key).min(1).max(64)]);
 export const filtersSchema = z.strictObject({
   record_type: z.enum(['conversation_message', 'experience']).optional(),
   project: key.optional(),
@@ -20,7 +21,8 @@ export const filtersSchema = z.strictObject({
   artifact: key.optional(),
   has_open_items: z.boolean().optional(),
   failed: z.boolean().optional(),
-  source: key.optional(),
+  source: sourceFilter.optional().describe('Registering service of a message or experience. Any of the selected services.'),
+  evidence_source: sourceFilter.optional().describe('Experiences with a direct source link to any selected service, including pending links.'),
   conversation_id: key.optional(),
   device: key.optional(),
   model: key.optional(),
