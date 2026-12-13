@@ -40,13 +40,8 @@ async function main() {
       return;
     }
     // This is the composition root; neither storage nor search depends on MCP.
-    const { serveStdio } = await import('@modelcontextprotocol/server/stdio');
-    const { createMcpServer } = await import('./mcp/adapter.mjs');
-    const handle = serveStdio(() => createMcpServer(session, { readable: Boolean(values.read.length), writable: Boolean(values.write.length) }), {
-      maxSubscriptions: 0
-    });
-    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void handle.close().finally(backend.close));
-    process.stdin.once('end', backend.close);
+    const { startStdio } = await import('./mcp/stdio.mjs');
+    startStdio(session, backend.close);
     mcpStarted = true;
   } finally {
     if (!mcpStarted) backend.close();

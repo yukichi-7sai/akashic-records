@@ -1,12 +1,11 @@
 import { z } from 'zod';
 import { createIndex } from './index.mjs';
 import { derivedPath } from './index-storage.mjs';
-import { idSchema, messageId, scopeSchema } from './schema.mjs';
+import { messageId, scopeSchema } from './schema.mjs';
+import { appendInput, readInput, searchInput } from './contracts.mjs';
 import { openStore } from './store.mjs';
 
-const querySchema = z.string().trim().min(1).max(500).refine(q => !q.includes('\0'));
-export const searchInput = z.strictObject({ scope: scopeSchema, query: querySchema, limit: z.number().int().min(1).max(20).default(5) });
-export const readInput = z.strictObject({ scope: scopeSchema, id: idSchema });
+export { readInput, searchInput } from './contracts.mjs';
 
 export function createBackend({ dataRoot, indexRoot, models = [] }) {
   const store = openStore(dataRoot);
@@ -21,6 +20,8 @@ export function createBackend({ dataRoot, indexRoot, models = [] }) {
       if (!scopes.has(scopeSchema.parse(scope))) throw new Error('Scope is not authorized');
     }
     return Object.freeze({
+      readable: readScopes.size > 0,
+      writable: writeScopes.size > 0,
       async search(input) {
         const { scope, query, limit } = searchInput.parse(input);
         allow(readScopes, scope);
@@ -40,7 +41,8 @@ export function createBackend({ dataRoot, indexRoot, models = [] }) {
           link, message: rows.get(messageId(scope, link.target)) ?? null
         }));
       },
-      append({ scope, record }) {
+      append(input) {
+        const { scope, record } = appendInput.parse(input);
         allow(writeScopes, scope);
         // A write-only capability must not reveal the payload of an existing row.
         const { row, duplicate } = store.append(scope, record);
