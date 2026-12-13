@@ -23,7 +23,7 @@ export function boundary(value, end = false) {
   return Date.parse(value + (end ? 'T23:59:59.999+09:00' : 'T00:00:00+09:00'));
 }
 
-function validityOf(row, at) {
+export function validityOf(row, at) {
   if (row.valid_from && Date.parse(row.valid_from) > at) return 'upcoming';
   if (row.valid_until && Date.parse(row.valid_until) <= at) return 'expired';
   return 'active';
@@ -31,17 +31,19 @@ function validityOf(row, at) {
 
 // A scheduled correction leaves its predecessor effective until the start.
 // Expiration never resurrects a superseded policy.
-export function versionsAt(snapshot, at) {
+export function versionsAt(snapshot, now, asOf) {
+  const at = asOf ? boundary(asOf, true) : now;
+  const rows = asOf ? new Map([...snapshot.rows].filter(([, row]) => timeOf(row) <= at)) : snapshot.rows;
   const replaced = new Set();
-  for (const row of snapshot.rows.values()) {
+  for (const row of rows.values()) {
     if (!row.supersedes || validityOf(row, at) === 'upcoming') continue;
     let previous = row.supersedes;
     while (previous && !replaced.has(previous)) {
       replaced.add(previous);
-      previous = snapshot.rows.get(previous)?.supersedes;
+      previous = rows.get(previous)?.supersedes;
     }
   }
-  return { ...snapshot, replaced, at };
+  return { ...snapshot, rows, replaced, at };
 }
 
 function range(from, through) {
@@ -52,17 +54,19 @@ function range(from, through) {
 }
 
 // Apply exact field matches before truncating either literal or semantic rankings.
-export function predicate(filters = {}, at = Date.now()) {
+export function predicate(filters = {}, at = Date.now(), defaultValidity = 'active') {
   const { from, through, tag, project, applies_to, validity, verified_from, verified_through,
-    has_open_items, failed, artifact, ...exact } = filters;
+    has_open_items, failed, artifact, month_day, ...exact } = filters;
+  const wanted = validity ?? defaultValidity;
   const recorded = range(from, through);
   const verified = range(verified_from, verified_through);
   const entries = Object.entries(exact).filter(([, value]) => value !== undefined);
   const matches = (text, expected) => text !== undefined && normalize(text) === normalize(expected);
   return row => {
     if (!recorded(timeOf(row))) return false;
+    if (month_day && new Date(timeOf(row) + 9 * 3600_000).toISOString().slice(5, 10) !== month_day) return false;
     if (row.record_type === 'experience') {
-      if (validity !== 'all' && validityOf(row, at) !== (validity ?? 'active')) return false;
+      if (wanted !== 'all' && validityOf(row, at) !== wanted) return false;
       const open = row.status !== 'resolved' && Boolean(row.status === 'open' || row.open_questions?.length || row.next_actions?.length);
       const failure = ['failed', 'rolled_back'].includes(row.implementation_status) || row.verification_status === 'failed';
       if (has_open_items !== undefined && open !== has_open_items) return false;

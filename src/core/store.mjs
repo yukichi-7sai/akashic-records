@@ -24,6 +24,12 @@ export function initializeStore(location) {
 function verifyRelations(rows) {
   const replaced = new Set();
   for (const r of rows.values()) {
+    if (r.record_type === 'record_link') {
+      const endpoint = id => ['experience', 'conversation_message'].includes(rows.get(id)?.record_type);
+      if (r.from_id === r.to_id || !endpoint(r.from_id) || !endpoint(r.to_id)) {
+        throw new Error('Expected two distinct records in this scope');
+      }
+    }
     if (r.record_type === 'source_link' && rows.get(r.experience_id)?.record_type !== 'experience') {
       throw new Error('Source link has no experience in this scope');
     }

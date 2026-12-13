@@ -23,7 +23,7 @@ async function attach(root, permissions, modern = false) {
   return client;
 }
 const call = (client, name, args) => client.callTool({ name, arguments: args }, { timeout: 5000 });
-const readTools = ['read_checkpoint', 'read_context', 'read_history', 'read_record', 'read_sources', 'search_records'];
+const readTools = ['read_checkpoint', 'read_context', 'read_history', 'read_record', 'read_related', 'read_sources', 'read_timeline', 'search_records'];
 
 test('actual stdio MCP can append and search, with unauthorized scopes rejected', async t => {
   const client = await attach(setup(t), ['--read', 'sample', '--write', 'sample']);
@@ -56,6 +56,29 @@ test('actual stdio MCP can append and search, with unauthorized scopes rejected'
     assert.equal(context.structuredContent.result.anchor.text, msg.text);
     const history = await call(client, 'read_history', { scope: 'sample', id });
     assert.equal(history.structuredContent.result.versions[0].sources[0].message.text, msg.text);
+    const related = await call(client, 'read_related', { scope: 'sample', id, relation: 'source' });
+    assert.equal(related.structuredContent.result.items[0].record.id, a.structuredContent.result.id);
+    const timeline = await call(client, 'read_timeline', { scope: 'sample', related_to: id, as_of: '2026-02-01' });
+    assert.deepEqual(timeline.structuredContent.result.items.map(x => x.record.id), [a.structuredContent.result.id, id]);
+    const correction = await call(client, 'append_record', { scope: 'sample', record: {
+      ...note, experience_key: 'next', created_at: '2026-02-02T00:10:00+09:00', supersedes: id, revision_reason: '再観察'
+    } });
+    const current = correction.structuredContent.result.id;
+    const relation = await call(client, 'append_record', { scope: 'sample', record: {
+      record_type: 'record_link', from_id: current, to_id: a.structuredContent.result.id, relation: 'related',
+      created_at: '2026-02-02T00:12:00+09:00'
+    } });
+    assert.equal(relation.isError, undefined);
+    const previous = await call(client, 'search_records', { scope: 'sample', as_of: '2026-02-01', filters: { tag: '晴れ' } });
+    assert.deepEqual(previous.structuredContent.result.experiences.map(row => row.id), [id]);
+    const now = await call(client, 'read_history', { scope: 'sample', id: current });
+    assert.deepEqual(now.structuredContent.result.versions.map(v => v.sources.length), [1, 0]);
+    const earlier = await call(client, 'read_related', { scope: 'sample', id: a.structuredContent.result.id, as_of: '2026-02-01' });
+    assert.equal(earlier.structuredContent.result.total, 1);
+    for (const name of readTools.filter(n => n !== 'read_checkpoint' && n !== 'search_records')) {
+      const response = await call(client, name, { scope: 'not-allowed', ...(name !== 'read_timeline' && { id }) });
+      assert.equal(response.isError, true);
+    }
     assert.equal((await call(client, 'search_records', { scope: 'not-allowed', query: '青空' })).isError, true);
   } finally { await client.close(); }
 });

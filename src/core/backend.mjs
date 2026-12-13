@@ -2,8 +2,10 @@ import { z } from 'zod';
 import { createIndex } from './index.mjs';
 import { derivedPath } from './index-storage.mjs';
 import { scopeSchema } from './schema.mjs';
-import { appendInput, checkpointInput, contextInput, historyInput, readInput, searchInput } from './contracts.mjs';
-import { context, history, sources } from './references.mjs';
+import {
+  appendInput, checkpointInput, contextInput, historyInput, readInput, relatedInput, searchInput, timelineInput
+} from './contracts.mjs';
+import { context, history, related, sources, timeline } from './references.mjs';
 import { versionsAt } from './selection.mjs';
 import { openStore } from './store.mjs';
 
@@ -17,8 +19,8 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
   const index = createIndex({ models, derivedPath: models.length ? path : undefined });
   const queued = new Set();
   let indexing, closed = false;
-  const latest = scope => versionsAt(store.snapshot(scope), now());
-  const rebuild = scope => index.rebuild(scope, latest(scope), () => latest(scope));
+  const view = (scope, asOf) => versionsAt(store.snapshot(scope), now(), asOf);
+  const rebuild = scope => index.rebuild(scope, view(scope), () => view(scope));
   function enqueue(scope) {
     if (!autoIndex || !models.length || closed) return;
     queued.add(scope);
@@ -46,7 +48,7 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
       return input => {
         const request = schema.parse(input);
         allow(readScopes, request.scope);
-        return operation(store.snapshot(request.scope), request);
+        return operation(view(request.scope, request.as_of), request);
       };
     }
     return Object.freeze({
@@ -57,7 +59,7 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
         allow(readScopes, scope);
         // A correction may land while an embedding provider is answering.
         for (let attempt = 0; attempt < 2; attempt++) {
-          const snapshot = latest(scope);
+          const snapshot = view(scope, options.as_of);
           const result = await index.search(scope, snapshot, options);
           if (store.current(scope, snapshot)) return result;
         }
@@ -67,6 +69,8 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
       sources: readOperation(readInput, sources),
       context: readOperation(contextInput, context),
       history: readOperation(historyInput, history),
+      related: readOperation(relatedInput, related),
+      timeline: readOperation(timelineInput, timeline),
       checkpoint(input) {
         const request = checkpointInput.parse(input);
         allow(readScopes, request.scope);

@@ -65,14 +65,23 @@ const link = z.strictObject({
   target: anchorSchema,
   created_at: timestamp
 });
+export const recordLink = z.strictObject({
+  record_type: z.literal('record_link'),
+  from_id: idSchema,
+  to_id: idSchema,
+  relation: z.enum(['related', 'supports', 'contradicts', 'implements', 'verifies', 'follows', 'blocks', 'resolves']),
+  note: line.optional(),
+  created_at: timestamp
+});
 
 function validPeriod(row) {
   return !row.valid_until || !row.valid_from || Date.parse(row.valid_from) < Date.parse(row.valid_until);
 }
-export const inputSchema = z.discriminatedUnion('record_type', [message, experience, link])
+const recordTypes = [message, experience, link, recordLink];
+export const inputSchema = z.discriminatedUnion('record_type', recordTypes)
   .refine(validPeriod, 'Invalid validity interval');
 const envelope = { schema_version: z.literal(SCHEMA_VERSION), id: idSchema, scope: scopeSchema };
-export const rowSchema = z.discriminatedUnion('record_type', [message, experience, link].map(s => s.extend(envelope)))
+export const rowSchema = z.discriminatedUnion('record_type', recordTypes.map(s => s.extend(envelope)))
   .refine(validPeriod, 'Invalid validity interval');
 export const digest = data => createHash('sha256').update(data).digest('hex');
 
@@ -88,6 +97,7 @@ export const messageId = (scope, anchor) => digest(JSON.stringify([scope, 'conve
 function rowId(scope, row) {
   if (row.record_type === 'conversation_message') return messageId(scope, row);
   if (row.record_type === 'experience') return digest(JSON.stringify([scope, row.record_type, row.experience_key]));
+  if (row.record_type === 'record_link') return digest(JSON.stringify([scope, row.record_type, row.from_id, row.relation, row.to_id]));
   return digest(JSON.stringify([scope, row.record_type, row.experience_id, ...anchorKey(row.target)]));
 }
 export function makeRow(scope, input) {
