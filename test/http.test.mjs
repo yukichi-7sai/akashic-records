@@ -106,7 +106,7 @@ test('one HTTP endpoint isolates skill discovery and file access per bearer acro
   }
 });
 
-test('independent credentials on one endpoint keep tool visibility, scopes and folder PINs separate', async t => {
+test('independent credentials on one endpoint keep tool visibility and scope grants separate', async t => {
   const { dataRoot, credential, file, listen, connect } = fixture(t, true);
   const reader = credential('reader'), writer = credential('writer'), other = credential('other');
   const config = file('http.json', JSON.stringify({ clients: [
@@ -120,33 +120,29 @@ test('independent credentials on one endpoint keep tool visibility, scopes and f
   assert.deepEqual(await toolNames(b), writes);
   assert.deepEqual(await toolNames(c), [...writes, ...reads]);
   assert.deepEqual((await call(a, 'list_scopes', {})).structuredContent.result.scopes, []);
-  const scope = 'garden', pin = '00028541', read_pin = '00043781';
+  const scope = 'garden';
   const dir = join(dataRoot, 'scopes', scope);
-  mkdirSync(dir, { mode: 0o700 });
-  writeFileSync(join(dir, 'read-pin.txt'), read_pin, { mode: 0o600 });
-  writeFileSync(join(dir, 'write-pin.txt'), pin, { mode: 0o600 });
   const group = { scope, source: msg.source, conversation_id: msg.conversation_id };
   const batch = { ...group, messages: [{ role: msg.role, message_id: msg.message_id, text: msg.text, sent_at: msg.sent_at }],
     checkpoint: { expected_message_id: null, new_message_id: msg.message_id } };
   assert.equal((await call(b, 'append_messages', batch)).isError, true);
-  assert.deepEqual((await call(b, 'append_messages', { ...batch, pin })).structuredContent.result, { written: 1, skipped: 0 });
-  const [valid, wrongScope, missingPin, deniedWrite] = await Promise.all([
-    call(a, 'read_checkpoint', { ...group, read_pin }),
-    call(c, 'read_checkpoint', { ...group, read_pin }),
+  mkdirSync(dir, { mode: 0o700 });
+  assert.deepEqual((await call(b, 'append_messages', batch)).structuredContent.result, { written: 1, skipped: 0 });
+  const [valid, wrongScope, deniedWrite] = await Promise.all([
     call(a, 'read_checkpoint', group),
-    call(c, 'append_record', { scope, pin, record: note })
+    call(c, 'read_checkpoint', group),
+    call(c, 'append_record', { scope, record: note })
   ]);
   assert.equal(valid.structuredContent.result.message_id, msg.message_id);
-  for (const rejected of [wrongScope, missingPin, deniedWrite]) {
+  for (const rejected of [wrongScope, deniedWrite]) {
     assert.equal(rejected.isError, true);
-    for (const value of [reader.value, writer.value, other.value, dir, msg.text, read_pin, pin]) {
+    for (const value of [reader.value, writer.value, other.value, dir, msg.text]) {
       assert.ok(!JSON.stringify(rejected).includes(value));
     }
   }
-  assert.deepEqual((await call(a, 'list_scopes', { read_pins: { garden: read_pin } })).structuredContent.result.scopes, [scope]);
+  assert.deepEqual((await call(a, 'list_scopes', {})).structuredContent.result.scopes, [scope]);
   assert.deepEqual((await call(c, 'list_scopes', {})).structuredContent.result.scopes, []);
-  const original = readFileSync(join(dir, '2026-01.jsonl'), 'utf8');
-  for (const value of [writer.value, pin, read_pin]) assert.ok(!original.includes(value));
+  assert.ok(!readFileSync(join(dir, '2026-01.jsonl'), 'utf8').includes(writer.value));
 });
 
 test('invalid or ambiguous permissions, token files and external origins refuse startup', async t => {

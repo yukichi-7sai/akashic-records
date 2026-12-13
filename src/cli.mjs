@@ -1,5 +1,4 @@
 import { parseArgs } from 'node:util';
-import { readFileSync } from 'node:fs';
 import { createBackend } from './core/backend.mjs';
 import { initializeStore } from './core/store.mjs';
 
@@ -37,7 +36,7 @@ async function main() {
       query: { type: 'string' }, filters: { type: 'string' }, limit: { type: 'string' }, abandoned: { type: 'boolean' },
       'as-of': { type: 'string' }, 'related-to': { type: 'string' }, offset: { type: 'string' },
       order: { type: 'string' }, 'current-only': { type: 'boolean' },
-      'folder-access': { type: 'boolean' }, 'pin-stdin': { type: 'boolean' },
+      'folder-access': { type: 'boolean' },
       port: { type: 'string' }, 'token-file': { type: 'string' }, 'http-config': { type: 'string' }
     }
   });
@@ -49,10 +48,6 @@ async function main() {
     throw new Error('HTTP options require the http command');
   }
   if (values['folder-access'] && command !== 'init') throw new Error('--folder-access applies only to init');
-  if (values['pin-stdin'] && !['search', 'timeline', 'rebuild', 'recover'].includes(command)) {
-    throw new Error('--pin-stdin requires a single-scope operation');
-  }
-  const pin = values['pin-stdin'] ? readFileSync(0, 'utf8').trim() : undefined;
   if (command !== 'timeline' && ['order', 'related-to', 'offset', 'current-only'].some(key => key in values)) {
     throw new Error('Ordering, related records and offsets require timeline');
   }
@@ -62,7 +57,7 @@ async function main() {
     const backend = createBackend({ dataRoot: values.root });
     try {
       const writer = backend.session({ write: values.write });
-      console.log(JSON.stringify(writer.recover(values.write[0], { abandoned: values.abandoned, pin })));
+      console.log(JSON.stringify(writer.recover(values.write[0], { abandoned: values.abandoned })));
     } finally { backend.close(); }
     return;
   }
@@ -75,9 +70,6 @@ async function main() {
   if (!values.read.length && !values.write.length && !values['http-config']) throw new Error('Provide at least one explicit read or write scope');
   if (['search', 'timeline'].includes(command) && (values.read.length !== 1 || values.read.includes('*'))) {
     throw new Error('Search requires one explicit --read scope');
-  }
-  if (pin !== undefined && (values.read.length !== 1 || values.read.includes('*'))) {
-    throw new Error('Supply one --read scope per PIN');
   }
   if (command === 'rebuild' && !values.read.length) throw new Error('Rebuild requires at least one --read scope');
   const { loadModels } = await import('./providers/config.mjs');
@@ -94,14 +86,14 @@ async function main() {
     if (command === 'rebuild') {
       const out = [];
       const scopes = values.read.includes('*') ? session.listScopes().scopes : new Set(values.read);
-      for (const scope of scopes) out.push({ scope, models: await session.rebuild(scope, { read_pin: pin }) });
+      for (const scope of scopes) out.push({ scope, models: await session.rebuild(scope) });
       console.log(JSON.stringify(out));
       return;
     }
     if (command === 'search' || command === 'timeline') {
       const filters = values.filters === undefined ? undefined : JSON.parse(values.filters);
       const limit = values.limit === undefined ? undefined : Number(values.limit);
-      const request = { scope: values.read[0], query: values.query, filters, limit, as_of: values['as-of'], read_pin: pin };
+      const request = { scope: values.read[0], query: values.query, filters, limit, as_of: values['as-of'] };
       const result = command === 'search' ? await session.search(request) : session.timeline({
         ...request, order: values.order, related_to: values['related-to'], include_revisions: !values['current-only'],
         offset: values.offset === undefined ? undefined : Number(values.offset)

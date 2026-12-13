@@ -34,7 +34,7 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
   }
   function enqueue(scope, authorize) {
     if (!autoIndex || !models.length || closed) return;
-    // A write PIN alone never conveys permission to read a protected scope.
+    // A write grant alone never conveys permission to read a scope.
     try { authorize(); } catch { return; }
     queued.set(scope, authorize);
     if (indexing) return;
@@ -53,28 +53,27 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
   function session(permissions) {
     ensureOpen();
     const access = createAccess(store, permissions);
-    function read(scope, pin) {
+    function read(scope) {
       ensureOpen();
-      access.read(scope, pin);
+      access.read(scope);
     }
     function readOperation(schema, operation) {
       return input => {
-        const { read_pin, ...request } = schema.parse(input);
-        read(request.scope, read_pin);
+        const request = schema.parse(input);
+        read(request.scope);
         const result = operation(view(request.scope, request.as_of), request);
-        read(request.scope, read_pin);
+        read(request.scope);
         return result;
       };
     }
     function writeOperation(schema, operation) {
       return input => {
         ensureOpen();
-        const { pin, read_pin, ...request } = schema.parse(input);
+        const request = schema.parse(input);
         const { scope } = request;
-        const authorize = () => access.write(scope, pin);
-        const mayIndex = () => read(scope, read_pin);
+        const authorize = () => access.write(scope);
+        const mayIndex = () => read(scope);
         authorize();
-        if (read_pin !== undefined) mayIndex();
         const result = operation(request, authorize);
         if (result.written || result.duplicate === false) enqueue(scope, mayIndex);
         return result;
@@ -85,16 +84,17 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
       writable: access.writable,
       listScopes(input = {}) {
         ensureOpen();
-        return { scopes: access.list(listInput.parse(input).read_pins) };
+        listInput.parse(input);
+        return { scopes: access.list() };
       },
       async search(input) {
-        const { scope, read_pin, ...options } = searchInput.parse(input);
-        // A correction or a PIN change may land during embedding.
+        const { scope, ...options } = searchInput.parse(input);
+        // A correction or directory change may land during embedding.
         for (let attempt = 0; attempt < 2; attempt++) {
-          read(scope, read_pin);
+          read(scope);
           const snapshot = view(scope, options.as_of);
           const result = await index.search(scope, snapshot, options);
-          read(scope, read_pin);
+          read(scope);
           if (store.current(scope, snapshot)) return result;
         }
         throw new Error('Records changed during search');
@@ -106,16 +106,16 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
       related: readOperation(relatedInput, related),
       timeline: readOperation(timelineInput, timeline),
       checkpoint(input) {
-        const { read_pin, ...request } = checkpointInput.parse(input);
-        read(request.scope, read_pin);
+        const request = checkpointInput.parse(input);
+        read(request.scope);
         const message_id = store.checkpoint(request);
-        read(request.scope, read_pin);
+        read(request.scope);
         return { message_id };
       },
       appendMessages: writeOperation(batchInput, store.appendMessages),
-      recover(scope, { abandoned = false, pin } = {}) {
+      recover(scope, { abandoned = false } = {}) {
         ensureOpen();
-        access.write(scope, pin);
+        access.write(scope);
         return store.recover(scope, { abandoned });
       },
       append: writeOperation(appendInput, ({ scope, record }, authorize) => {
@@ -123,8 +123,8 @@ export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = fa
         const { row, duplicate } = store.append(scope, record, authorize);
         return { id: row.id, duplicate };
       }),
-      rebuild(scope, { read_pin } = {}) {
-        return rebuild(scope, () => read(scope, read_pin));
+      rebuild(scope) {
+        return rebuild(scope, () => read(scope));
       }
     });
   }

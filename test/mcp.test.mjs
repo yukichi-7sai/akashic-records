@@ -168,52 +168,43 @@ test('batch and checkpoint tools use independent permissions over stdio', async 
   } finally { await reader.close(); }
 });
 
-test('a running MCP discovers new folders, observes PIN changes, and keeps persona grants separate', async t => {
+test('MCP discovers pre-created folders; CLI and tools read and write without PINs', async t => {
   const root = setup(t, '--folder-access');
   const scope = 'Main_Desk';
-  const pin = '00504368', read_pin = '00257041';
   const client = await attach(root, ['--read', '*', '--write', '*']);
-  const names = async (args = {}) => (await call(client, 'list_scopes', args)).structuredContent.result.scopes;
+  const names = async () => (await call(client, 'list_scopes', {})).structuredContent.result.scopes;
   const record = { record_type: 'experience', experience_key: 'demo', source: 'editor',
     kind: 'decision', status: 'confirmed', title: '試験', summary: '作物の記録', created_at: '2026-01-01T00:00:00Z' };
-  const write = { scope, pin, record };
+  const write = { scope, record };
   const dir = join(root, 'scopes', scope);
   try {
     assert.deepEqual(await names(), []);
     assert.equal((await call(client, 'append_record', write)).isError, true);
     assert.equal(existsSync(dir), false);
     mkdirSync(dir, { mode: 0o700 });
-    writeFileSync(join(dir, 'write-pin.txt'), pin, { mode: 0o600 });
     assert.deepEqual(await names(), [scope]);
-    const response = await call(client, 'append_record', write);
-    assert.equal(response.structuredContent.result.duplicate, false);
-    writeFileSync(join(dir, 'read-pin.txt'), read_pin, { mode: 0o600 });
-    assert.deepEqual(await names(), []);
-    assert.deepEqual(await names({ read_pins: { [scope]: read_pin } }), [scope]);
+    assert.equal((await call(client, 'append_record', write)).structuredContent.result.duplicate, false);
     const request = { scope, filters: { source: ['editor', 'mobile'] } };
-    for (const wrong of [undefined, pin]) {
-      const rejected = await call(client, 'search_records', { ...request, read_pin: wrong });
-      assert.equal(rejected.isError, true);
-      assert.ok(!JSON.stringify(rejected).includes(pin));
+    const result = await call(client, 'search_records', request);
+    const old = await call(client, 'append_record', { ...write, pin: '123456', read_pin: '654321' });
+    assert.equal(old.structuredContent.result.duplicate, true);
+    for (const tool of (await client.listTools()).tools) {
+      assert.ok(!Object.keys(tool.inputSchema.properties ?? {}).some(name => /^pin$|^read_pins?$/.test(name)));
     }
-    const result = await call(client, 'search_records', { ...request, read_pin });
+
     assert.equal(result.structuredContent.result.experiences[0].summary, record.summary);
-    assert.ok(!JSON.stringify(result).includes(read_pin));
-    const next = join(root, 'scopes', 'NewScope');
-    mkdirSync(next, { mode: 0o700 });
-    writeFileSync(join(next, 'write-pin.txt'), '01127654', { mode: 0o600 });
-    assert.deepEqual(await names(), ['NewScope']);
+    mkdirSync(join(root, 'scopes', 'NewScope'), { mode: 0o700 });
+    assert.deepEqual(await names(), [scope, 'NewScope']);
     const scoped = await attach(root, ['--read', 'NewScope']);
     try {
-      assert.equal((await call(scoped, 'search_records', { ...request, read_pin })).isError, true);
+      assert.equal((await call(scoped, 'search_records', request)).isError, true);
       const res = await call(scoped, 'search_records', { ...request, scope: 'NewScope' });
       assert.deepEqual(res.structuredContent.result.experiences, []);
     } finally { await scoped.close(); }
   } finally { await client.close(); }
-  const run = (args, input) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--root', root], { encoding: 'utf8', input }));
-  assert.deepEqual(run(['scopes', '--read', '*']).scopes, ['NewScope']);
-  const search = run(['search', '--read', scope, '--pin-stdin', '--query', '作物'], read_pin + '\n');
-  assert.equal(search.experiences[0].title, '試験');
-  assert.equal(run(['recover', '--write', scope, '--pin-stdin'], pin).recovered, false);
-  assert.deepEqual(run(['rebuild', '--read', scope, '--pin-stdin'], read_pin)[0].models, []);
+  const run = args => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--root', root], { encoding: 'utf8' }));
+  assert.deepEqual(run(['scopes', '--read', '*']).scopes, [scope, 'NewScope']);
+  assert.equal(run(['search', '--read', scope, '--query', '作物']).experiences[0].title, '試験');
+  assert.equal(run(['recover', '--write', scope]).recovered, false);
+  assert.deepEqual(run(['rebuild', '--read', scope])[0].models, []);
 });

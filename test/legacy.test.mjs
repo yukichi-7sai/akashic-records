@@ -171,8 +171,6 @@ test('a folder-managed conversion merges multiple services into one scope withou
   const backend = createBackend({ dataRoot: output });
   try {
     const client = backend.session({ read: ['*'], write: ['*'] });
-    assert.deepEqual(client.listScopes().scopes, []);
-    writeFileSync(join(dir, 'write-pin.txt'), '00097435', { mode: 0o600 });
     assert.deepEqual(client.listScopes().scopes, ['Main']);
     const scope = 'Main';
     const all = await client.search({ scope, query: '元の文' });
