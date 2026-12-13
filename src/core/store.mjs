@@ -1,22 +1,16 @@
-import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { makeRow, monthOf, parseRow, scopeSchema } from './schema.mjs';
+import { digest, makeRow, messageId, monthOf, parseRow, scopeSchema } from './schema.mjs';
+import { batchInput } from './contracts.mjs';
+import {
+  checkpointFile, checkpointRow, commitSegments, manifest, privateRead, recoverPending, syncDirectory, withWriter
+} from './journal.mjs';
 
 const marker = '.akashic-records-dev';
 const signature = 'akashic-records development store v1\n';
-const monthFile = /^\d{4}-(?:0[1-9]|1[0-2])\.jsonl$/u;
-
 function directory(path) {
   const stat = lstatSync(path);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Expected a real directory');
-}
-function privateRead(path) {
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-  try {
-    if (!fstatSync(fd).isFile()) throw new Error('Expected a regular file');
-    return new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(fd));
-  } finally { closeSync(fd); }
 }
 export function initializeStore(location) {
   const path = resolve(location);
@@ -50,11 +44,49 @@ function verifyRelations(rows) {
   }
   return replaced;
 }
-function syncDirectory(dir) {
-  if (process.platform === 'win32') return;
-  const fd = openSync(dir, 'r');
-  try { fsyncSync(fd); } finally { closeSync(fd); }
+const conversationKey = ({ source, conversation_id }) => JSON.stringify([source, conversation_id]);
+
+function verifyProgress(previous, records) {
+  for (const row of records) {
+    if (previous) {
+      const backwards = previous.sequence !== undefined && row.sequence !== undefined
+        ? row.sequence <= previous.sequence : Date.parse(row.sent_at) < Date.parse(previous.sent_at);
+      if (row.message_id === previous.message_id || backwards) throw new Error('Checkpoint cannot move backwards');
+    }
+    previous = row;
+  }
 }
+
+function readAt(dir, scope, before = manifest(dir)) {
+  const rows = new Map(), files = new Map(), checkpoints = new Map();
+  for (const name of before.files.keys()) {
+    const body = privateRead(join(dir, name));
+    if (body && !body.endsWith('\n')) throw new Error('Incomplete JSONL record');
+    if (name !== checkpointFile) files.set(name, body);
+    if (!body) continue;
+    for (const line of body.slice(0, -1).split('\n')) {
+      const value = JSON.parse(line);
+      if (name === checkpointFile) {
+        const cp = checkpointRow.parse(value);
+        const key = conversationKey(cp);
+        if (cp.scope !== scope || (checkpoints.get(key)?.new_message_id ?? null) !== cp.expected_message_id) {
+          throw new Error('Inconsistent checkpoint chain');
+        }
+        checkpoints.set(key, cp);
+      } else {
+        const row = parseRow(value, scope, name.slice(0, 7));
+        if (rows.has(row.id)) throw new Error('Duplicate record identity');
+        rows.set(row.id, row);
+      }
+    }
+  }
+  for (const cp of checkpoints.values()) {
+    if (!rows.has(messageId(scope, { ...cp, message_id: cp.new_message_id }))) throw new Error('Checkpoint has no message');
+  }
+  if (before.version !== manifest(dir).version) throw new Error('Records changed during read');
+  return { rows, files, checkpoints, replaced: verifyRelations(rows) };
+}
+
 export function openStore(location) {
   const chosen = resolve(location);
   directory(chosen);
@@ -62,62 +94,104 @@ export function openStore(location) {
   if (privateRead(join(root, marker)) !== signature) throw new Error('Not an isolated development store');
   const scopes = join(root, 'scopes');
   directory(scopes);
-  function readAt(dir, scope) {
-    const rows = new Map(), files = new Map();
-    for (const name of readdirSync(dir).filter(name => !name.startsWith('.')).sort()) {
-      if (!monthFile.test(name)) throw new Error('Unexpected file in record scope');
-      const body = privateRead(join(dir, name));
-      if (body && !body.endsWith('\n')) throw new Error('Incomplete JSONL record');
-      files.set(name, body);
-      if (!body) continue;
-      for (const line of body.slice(0, -1).split('\n')) {
-        const row = parseRow(JSON.parse(line), scope, name.slice(0, 7));
-        if (rows.has(row.id)) throw new Error('Duplicate record identity');
-        rows.set(row.id, row);
-      }
-    }
-    return { rows, files, replaced: verifyRelations(rows) };
-  }
   function scopePath(scope, create = false) {
     const path = join(scopes, scopeSchema.parse(scope));
     if (create) {
-      try { mkdirSync(path, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+      try { mkdirSync(path, { mode: 0o700 }); syncDirectory(scopes); } catch (e) { if (e.code !== 'EEXIST') throw e; }
     }
     try { directory(path); } catch (e) { if (!create && e.code === 'ENOENT') return null; throw e; }
     return path;
   }
   function snapshot(scope) {
     const dir = scopePath(scope);
-    return dir ? readAt(dir, scope) : { rows: new Map(), replaced: new Set(), files: new Map() };
+    return dir ? readAt(dir, scope) : { rows: new Map(), replaced: new Set(), files: new Map(), checkpoints: new Map() };
+  }
+  // Reconstructible ID lookup for a long-lived writer. Never cache returned read
+  // snapshots or trust this cache after another writer or an external edit.
+  const writers = new Map();
+  function commit(scope, records, checkpoint) {
+    const dir = scopePath(scope, true);
+    return withWriter(dir, () => {
+      recoverPending(dir, scope);
+      const state = manifest(dir);
+      let writer = writers.get(scope);
+      if (!writer || state.version !== writer.version) {
+        const { rows, checkpoints } = readAt(dir, scope, state);
+        writer = { rows, checkpoints, version: state.version };
+        writers.set(scope, writer);
+      }
+      const { rows, checkpoints } = writer;
+      const additions = new Map();
+      const fresh = [];
+      const seen = new Set();
+      for (const row of records) {
+        if (seen.has(row.id)) throw new Error('Repeated identity in batch');
+        seen.add(row.id);
+        const existing = rows.get(row.id);
+        if (existing) {
+          if (JSON.stringify(existing) !== JSON.stringify(row)) throw new Error('Record identity already exists with different content');
+          continue;
+        }
+        fresh.push(row);
+        const name = monthOf(row.sent_at ?? row.created_at) + '.jsonl';
+        additions.set(name, (additions.get(name) ?? '') + JSON.stringify(row) + '\n');
+      }
+      if (fresh.some(row => row.record_type !== 'conversation_message')) {
+        const proposed = new Map(rows);
+        for (const row of fresh) proposed.set(row.id, row);
+        verifyRelations(proposed);
+      }
+      if (checkpoint) {
+        const last = records.at(-1);
+        const previous = checkpoints.get(conversationKey(last));
+        if (last.message_id !== checkpoint.new_message_id) throw new Error('Checkpoint must be the last message');
+        const change = { scope, source: last.source, conversation_id: last.conversation_id,
+          ...checkpoint, batch_hash: digest(JSON.stringify(records)) };
+        if (previous?.new_message_id === checkpoint.new_message_id) {
+          if (previous.batch_hash !== change.batch_hash || previous.expected_message_id !== change.expected_message_id || fresh.length) {
+            throw new Error('Different checkpoint replay');
+          }
+        } else {
+          if ((previous?.new_message_id ?? null) !== checkpoint.expected_message_id) throw new Error('Checkpoint conflict');
+          const prior = previous && rows.get(messageId(scope, { ...previous, message_id: previous.new_message_id }));
+          verifyProgress(prior, records);
+          // This is always the last segment, after all month files are durable.
+          additions.set(checkpointFile, JSON.stringify(change) + '\n');
+        }
+      }
+      if (additions.size) {
+        writers.delete(scope);
+        commitSegments(dir, scope, state.files, additions);
+        for (const row of fresh) rows.set(row.id, row);
+        if (additions.has(checkpointFile)) checkpoints.set(conversationKey(records.at(-1)), JSON.parse(additions.get(checkpointFile)));
+        writer.version = manifest(dir).version;
+        writers.set(scope, writer);
+      }
+      return { written: fresh.length, skipped: records.length - fresh.length };
+    });
   }
   function append(scope, input) {
     const row = makeRow(scope, input);
-    const dir = scopePath(scope, true);
-    const lock = join(dir, '.write-lock');
-    // Directory creation is exclusive, including across separate processes.
-    mkdirSync(lock, { mode: 0o700 });
-    try {
-      const { rows, files } = readAt(dir, scope);
-      const existing = rows.get(row.id);
-      if (existing) {
-        if (JSON.stringify(existing) !== JSON.stringify(row)) throw new Error('Record identity already exists with different content');
-        return { row: existing, duplicate: true };
-      }
-      rows.set(row.id, row);
-      verifyRelations(rows);
-      const name = monthOf(row.sent_at ?? row.created_at) + '.jsonl';
-      const temp = join(dir, '.append-' + randomUUID());
-      try {
-        const fd = openSync(temp, 'wx', 0o600);
-        try {
-          writeFileSync(fd, (files.get(name) ?? '') + JSON.stringify(row) + '\n');
-          fsyncSync(fd);
-        } finally { closeSync(fd); }
-        renameSync(temp, join(dir, name));
-        syncDirectory(dir);
-      } finally { if (existsSync(temp)) unlinkSync(temp); }
-      return { row, duplicate: false };
-    } finally { rmdirSync(lock); }
+    const { skipped } = commit(scope, [row]);
+    return { row: structuredClone(row), duplicate: Boolean(skipped) };
   }
-  return { dataRoot: root, snapshot, append };
+  function appendMessages(input) {
+    const { scope, source, conversation_id, messages, checkpoint } = batchInput.parse(input);
+    const records = messages.map(m => makeRow(scope, { record_type: 'conversation_message', source, conversation_id, ...m }));
+    return commit(scope, records, checkpoint);
+  }
+  function checkpoint(input) {
+    return snapshot(input.scope).checkpoints.get(conversationKey(input))?.new_message_id ?? null;
+  }
+  function recover(scope, options) {
+    const dir = scopePath(scope);
+    if (!dir) throw new Error('Unknown scope');
+    return withWriter(dir, () => {
+      writers.delete(scope);
+      const recovered = recoverPending(dir, scope);
+      readAt(dir, scope);
+      return { recovered };
+    }, options);
+  }
+  return { dataRoot: root, snapshot, append, appendMessages, checkpoint, recover };
 }

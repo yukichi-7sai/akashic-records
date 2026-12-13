@@ -8,12 +8,22 @@ async function main() {
     options: {
       root: { type: 'string' }, 'index-root': { type: 'string' }, read: { type: 'string', multiple: true, default: [] },
       write: { type: 'string', multiple: true, default: [] }, config: { type: 'string' },
-      query: { type: 'string' }, filters: { type: 'string' }, limit: { type: 'string' }
+      query: { type: 'string' }, filters: { type: 'string' }, limit: { type: 'string' }, abandoned: { type: 'boolean' }
     }
   });
   const [command] = positionals;
-  if (positionals.length !== 1 || !values.root || !['init', 'mcp', 'rebuild', 'search'].includes(command)) {
-    throw new Error('Usage: node src/cli.mjs init|mcp|rebuild|search --root <development directory> [--index-root <absolute directory>] [--read <scope>] [--write <scope>] [--config <JSON>] [--query <text>]');
+  if (positionals.length !== 1 || !values.root || !['init', 'mcp', 'rebuild', 'search', 'recover'].includes(command)) {
+    throw new Error('Usage: node src/cli.mjs init|mcp|rebuild|search|recover --root <development directory> [--index-root <absolute directory>] [--read <scope>] [--write <scope>] [--config <JSON>] [--query <text>] [--filters <JSON>]');
+  }
+  if (values.abandoned && command !== 'recover') throw new Error('--abandoned is for offline recovery only');
+  if (command === 'recover') {
+    if (values.write.length !== 1) throw new Error('Recovery requires one explicit --write scope');
+    const backend = createBackend({ dataRoot: values.root });
+    try {
+      const writer = backend.session({ write: values.write });
+      console.log(JSON.stringify(writer.recover(values.write[0], { abandoned: values.abandoned })));
+    } finally { backend.close(); }
+    return;
   }
   if (command === 'init') {
     if (values['index-root'] !== undefined) throw new Error('--index-root applies to MCP, rebuild, and search only');

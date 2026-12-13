@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { createIndex } from './index.mjs';
 import { derivedPath } from './index-storage.mjs';
 import { scopeSchema } from './schema.mjs';
-import { appendInput, contextInput, historyInput, readInput, searchInput } from './contracts.mjs';
+import { appendInput, checkpointInput, contextInput, historyInput, readInput, searchInput } from './contracts.mjs';
 import { context, history, sources } from './references.mjs';
 import { openStore } from './store.mjs';
 
@@ -39,6 +39,19 @@ export function createBackend({ dataRoot, indexRoot, models = [] }) {
       sources: readOperation(readInput, sources),
       context: readOperation(contextInput, context),
       history: readOperation(historyInput, history),
+      checkpoint(input) {
+        const request = checkpointInput.parse(input);
+        allow(readScopes, request.scope);
+        return { message_id: store.checkpoint(request) };
+      },
+      appendMessages(input) {
+        allow(writeScopes, input.scope);
+        return store.appendMessages(input);
+      },
+      recover(scope, options) {
+        allow(writeScopes, scope);
+        return store.recover(scope, options);
+      },
       append(input) {
         const { scope, record } = appendInput.parse(input);
         allow(writeScopes, scope);

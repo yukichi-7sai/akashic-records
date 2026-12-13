@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/server';
-import { appendInput, contextInput, historyInput, readInput, searchInput } from '../core/contracts.mjs';
+import { appendInput, batchInput, checkpointInput, contextInput, historyInput, readInput, searchInput } from '../core/contracts.mjs';
 
 export function createMcpServer(session) {
   const server = new McpServer({ name: 'akashic-records', version: '0.1.0' });
@@ -20,7 +20,11 @@ export function createMcpServer(session) {
     tool('read_sources', 'Read source links for an experience, with messages when already recorded.', readInput, session.sources, true);
     tool('read_context', 'Read neighboring messages in the same source and conversation using the record ID.', contextInput, session.context, true);
     tool('read_history', 'Read revisions from oldest to newest with the sources belonging to each version.', historyInput, session.history, true);
+    tool('read_checkpoint', 'Read the last committed message ID for a source and conversation.', checkpointInput, session.checkpoint, true);
   }
-  if (session.writable) tool('append_record', 'Append a validated record to an allowed scope.', appendInput, session.append, false);
+  if (session.writable) {
+    tool('append_record', 'Append a validated record to an allowed scope.', appendInput, session.append, false);
+    tool('append_messages', 'Append original messages from one conversation in order. Only pass a checkpoint for a verified contiguous range ending at the last message. Omit it for partial reads and backfills.', batchInput, session.appendMessages, false);
+  }
   return server;
 }

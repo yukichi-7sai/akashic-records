@@ -31,3 +31,8 @@ export const contextInput = readInput.extend({
 export const page = { offset: z.int().min(0).default(0), limit: z.int().min(1).max(50).default(10) };
 export const historyInput = readInput.extend(page);
 export const appendInput = z.strictObject({ scope: scopeSchema, record: inputSchema });
+export const checkpointInput = z.strictObject({ scope: scopeSchema, source: key, conversation_id: key });
+export const batchInput = checkpointInput.extend({
+  messages: z.array(message.omit({ record_type: true, source: true, conversation_id: true })).min(1).max(500),
+  checkpoint: z.strictObject({ expected_message_id: key.nullable(), new_message_id: key }).optional()
+}).refine(request => Buffer.byteLength(JSON.stringify(request)) <= 8 * 1024 * 1024, 'Batch exceeds 8 MiB');

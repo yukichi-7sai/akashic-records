@@ -23,13 +23,13 @@ async function attach(root, permissions, modern = false) {
   return client;
 }
 const call = (client, name, args) => client.callTool({ name, arguments: args }, { timeout: 5000 });
-const readTools = ['read_context', 'read_history', 'read_record', 'read_sources', 'search_records'];
+const readTools = ['read_checkpoint', 'read_context', 'read_history', 'read_record', 'read_sources', 'search_records'];
 
 test('actual stdio MCP can append and search, with unauthorized scopes rejected', async t => {
   const client = await attach(setup(t), ['--read', 'sample', '--write', 'sample']);
   try {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(x => x.name).sort(), ['append_record', ...readTools]);
+    assert.deepEqual(tools.map(x => x.name).sort(), ['append_messages', 'append_record', ...readTools]);
     const msg = { record_type: 'conversation_message', source: 'fixture', conversation_id: 'test',
       message_id: 'message', sent_at: '2026-02-01T07:15:00Z', role: 'user', text: '青空と風。' };
     const note = { record_type: 'experience', experience_key: 'note', created_at: '2026-02-01T07:20:00Z',
@@ -65,4 +65,21 @@ test('read-only MCP process on 2026-07-28 does not advertise an append tool', as
   try {
     assert.deepEqual((await client.listTools()).tools.map(x => x.name).sort(), readTools);
   } finally { await client.close(); }
+});
+
+test('batch and checkpoint tools use independent permissions over stdio', async t => {
+  const root = setup(t);
+  const writer = await attach(root, ['--write', 'sample']);
+  const key = { scope: 'sample', source: 'example', conversation_id: 'one' };
+  const messages = [{ message_id: '1', role: 'user', text: '例', sent_at: '2026-01-01T00:00:00Z' }];
+  try {
+    assert.deepEqual((await writer.listTools()).tools.map(t => t.name).sort(), ['append_messages', 'append_record']);
+    const result = await call(writer, 'append_messages', { ...key, messages, checkpoint: { expected_message_id: null, new_message_id: '1' } });
+    assert.deepEqual(result.structuredContent.result, { written: 1, skipped: 0 });
+  } finally { await writer.close(); }
+  const reader = await attach(root, ['--read', 'sample']);
+  try {
+    assert.deepEqual((await call(reader, 'read_checkpoint', key)).structuredContent.result, { message_id: '1' });
+    assert.equal((await call(reader, 'read_checkpoint', { ...key, scope: 'denied' })).isError, true);
+  } finally { await reader.close(); }
 });
