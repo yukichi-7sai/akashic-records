@@ -143,3 +143,60 @@ test('CLI never echoes malformed JSON contents or file paths', t => {
   assert.equal(result.stderr.includes('synthetic-private-marker'), false);
   assert.equal(result.stderr.includes(options.inputRoot), false);
 });
+
+test('a folder-managed conversion merges multiple services into one scope without copying credentials or inventing origins', async t => {
+  const { options, original, revision, exp } = setup(t);
+  const { inputRoot, output } = options;
+  for (const source of ['editor', 'mobile']) {
+    const dir = join(inputRoot, source);
+    mkdirSync(dir);
+    lines(join(dir, '2026-02.jsonl'), [{ ...oldMessage, source }]);
+  }
+  writeFileSync(join(exp, 'write-pin.txt'), 'synthetic-not-an-input');
+  const cli = fileURLToPath(new URL('../src/legacy/cli.mjs', import.meta.url));
+  const run = mode => {
+    const r = spawnSync(process.execPath, [cli, mode, '--input-root', inputRoot, '--output', output,
+      '--folder-access', '--conversation', 'Main=dots', '--conversation', 'Main=editor',
+      '--conversation', 'Main=mobile', '--experience', 'Main:desk=memos'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const dry = run('dry-run');
+  assert.equal(dry.folder_access, true);
+  assert.equal(dry.counts.conversations, 3);
+  assert.equal(existsSync(output), false);
+  assert.equal(run('apply').output_sha256, dry.output_sha256);
+  const dir = join(output, 'scopes', 'Main');
+  assert.deepEqual(readdirSync(dir), ['2026-02.jsonl']);
+  const backend = createBackend({ dataRoot: output });
+  try {
+    const client = backend.session({ read: ['*'], write: ['*'] });
+    assert.deepEqual(client.listScopes().scopes, []);
+    writeFileSync(join(dir, 'write-pin.txt'), '00097435', { mode: 0o600 });
+    assert.deepEqual(client.listScopes().scopes, ['Main']);
+    const scope = 'Main';
+    const all = await client.search({ scope, query: '元の文' });
+    assert.deepEqual(all.conversations.map(r => r.source).sort(), ['editor', 'legacy-fixture', 'mobile']);
+    const only = await client.search({ scope, filters: { source: 'desk' } });
+    assert.equal(only.experiences.length, 1);
+    const [current] = only.experiences;
+    assert.equal(current.legacy.id, revision.id);
+    assert.equal(current.origin, 'import');
+    const versions = client.history({ scope, id: current.id }).versions;
+    assert.deepEqual(versions.map(v => v.record.legacy.id), [original.id, revision.id]);
+    assert.ok(versions.every(v => v.record.source === 'desk' && v.sources.length === 0));
+    assert.equal(current.supersedes, versions[0].record.id);
+    assert.equal(run('apply').mode, 'unchanged');
+  } finally { backend.close(); }
+});
+
+test('case-only scope collisions, conversation source overrides and mismatched access mode are rejected', t => {
+  const { options } = setup(t);
+  const [chat, history] = options.selections;
+  assert.throws(() => importLegacy({ ...options, selections: [chat, { ...history, scope: 'Sample' }] }), /spelling/);
+  assert.throws(() => importLegacy({ ...options, selections: [{ ...chat, source: 'different' }] }), /override/);
+  importLegacy({ ...options, folderAccess: true, apply: true });
+  assert.throws(() => importLegacy({ ...options, apply: true }), /already exists/);
+  assert.throws(() => importLegacy({ ...options, folderAccess: true, apply: true,
+    selections: [chat, { ...history, source: 'desk' }] }), /already exists/);
+});

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { digest, idSchema, makeRow, monthOf, scopeSchema } from '../core/schema.mjs';
 import { initializeStore, openStore } from '../core/store.mjs';
 
-const migrationVersion = 2;
+export const migrationVersion = 3;
 const stageMarker = '.akashic-legacy-staging';
 const lexical = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const stageSignature = 'akashic-records staged legacy JSONL v1\n';
@@ -127,8 +127,9 @@ function followRevisions(items, scope) {
 function publishedFingerprint(files) {
   return digest(JSON.stringify([...files.entries()].sort(([a], [b]) => lexical(a, b)).map(([path, text]) => [path, digest(text)])));
 }
-function convert(inputRoot, selections) {
+function convert(inputRoot, selections, folderAccess) {
   const seenDirectories = new Set(), sourceHashes = [], outputLines = new Map();
+  const spellings = new Map();
   const ids = new Set(), byScope = new Map(), budget = { bytes: 0 };
   const counts = { selected_sources: selections.length, jsonl_files: 0, conversations: 0, experiences: 0, unresolved_sources: 0 };
   const put = (scope, row) => {
@@ -139,9 +140,15 @@ function convert(inputRoot, selections) {
     outputLines.get(path).push(JSON.stringify(row) + '\n');
   };
   for (const entry of selections) {
-    const { kind, scope, directory } = entry;
+    const { kind, scope, directory, source } = entry;
     if (!['conversation', 'experience'].includes(kind)) fail('Unknown legacy source kind');
     if (!scopeSchema.safeParse(scope).success) fail('Invalid destination scope');
+    if (source !== undefined && (kind !== 'experience' || !legacyKey.safeParse(source).success)) {
+      fail('A source override is only valid for legacy experiences');
+    }
+    const folded = scope.toLowerCase();
+    if (spellings.has(folded) && spellings.get(folded) !== scope) fail('Conflicting destination scope spelling');
+    spellings.set(folded, scope);
     const dir = stageSource(inputRoot, directory);
     const stat = lstatSync(dir);
     const dirKey = stat.dev + ':' + stat.ino;
@@ -153,7 +160,7 @@ function convert(inputRoot, selections) {
     if (!names.length) fail('A selected source has no month JSONL files');
     for (const name of names) {
       const bytes = readFile(join(dir, name), budget);
-      sourceHashes.push([kind, scope, directory, name, digest(bytes)]);
+      sourceHashes.push([kind, scope, source ?? null, directory, name, digest(bytes)]);
       counts.jsonl_files++;
       let raw;
       try { raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
@@ -176,7 +183,8 @@ function convert(inputRoot, selections) {
             // silently trim, repair or fill missing durable source values.
             if (Object.keys(old).some(k => JSON.stringify(old[k]) !== JSON.stringify(input[k]))) throw Error();
             if (!byScope.has(scope)) byScope.set(scope, []);
-            byScope.get(scope).push(old);
+            // Attach known provenance only after validating the legacy digest.
+            byScope.get(scope).push(source === undefined ? old : { ...old, source });
             counts.experiences++;
             counts.unresolved_sources += old.sources.length;
           }
@@ -194,6 +202,7 @@ function convert(inputRoot, selections) {
   const files = new Map([...outputLines.entries()].map(([name, lines]) => [name, lines.join('')]));
   const report = {
     migration_version: migrationVersion,
+    folder_access: folderAccess,
     source_sha256: digest(JSON.stringify(sourceHashes)),
     output_sha256: publishedFingerprint(files),
     counts
@@ -206,7 +215,7 @@ function syncDirectory(dir) {
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 function materialize(dir, files, report) {
-  initializeStore(dir);
+  initializeStore(dir, { folderAccess: report.folder_access });
   const scopes = new Set();
   for (const [path, contents] of files) {
     const [scope, file] = path.split('/');
@@ -226,6 +235,7 @@ function reconcile(dir, expected, report) {
   const manifest = JSON.parse(readFile(join(dir, receiptName), undefined, 8192).toString('utf8'));
   if (JSON.stringify(manifest) !== JSON.stringify(report)) fail('Destination was not produced by this exact conversion');
   const checked = openStore(dir);
+  if (checked.folderAccess !== report.folder_access) fail('Destination access mode did not reconcile');
   const actual = new Map();
   for (const scope of readdirSync(join(dir, 'scopes')).sort()) {
     if (!scopeSchema.safeParse(scope).success) fail('Destination contains an unexpected scope');
@@ -236,7 +246,8 @@ function reconcile(dir, expected, report) {
   if (actual.size !== expected.size || publishedFingerprint(actual) !== report.output_sha256) fail('Destination records did not reconcile exactly');
 }
 
-export function importLegacy({ inputRoot, output, selections, apply = false }) {
+export function importLegacy({ inputRoot, output, selections, apply = false, folderAccess = false }) {
+  if (typeof folderAccess !== 'boolean') fail('Invalid folder access mode');
   inputRoot = localPath(inputRoot);
   output = localPath(output);
   directDirectory(inputRoot);
@@ -245,7 +256,7 @@ export function importLegacy({ inputRoot, output, selections, apply = false }) {
   if (readFile(join(inputRoot, stageMarker), undefined, 1024).toString('utf8') !== stageSignature) fail('Use an explicitly prepared staging copy');
   if (!Array.isArray(selections) || !selections.length) fail('Select at least one explicit source directory');
   const normalized = selections.slice().sort((a, b) => lexical(JSON.stringify([a.scope, a.kind, a.directory]), JSON.stringify([b.scope, b.kind, b.directory])));
-  const { files, report } = convert(inputRoot, normalized);
+  const { files, report } = convert(inputRoot, normalized, folderAccess);
   if (inspection(output)) {
     try { reconcile(output, files, report); } catch { fail('Destination already exists and does not reconcile as an exact repeat'); }
     return { mode: apply ? 'unchanged' : 'dry_run', ...report };
