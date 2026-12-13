@@ -168,7 +168,7 @@ test('batch and checkpoint tools use independent permissions over stdio', async 
   } finally { await reader.close(); }
 });
 
-test('MCP discovers pre-created folders; CLI and tools read and write without PINs', async t => {
+test('MCP discovers new archive folders and enforces access grants across CLI and tools', async t => {
   const root = setup(t, '--folder-access');
   const scope = 'Main_Desk';
   const client = await attach(root, ['--read', '*', '--write', '*']);

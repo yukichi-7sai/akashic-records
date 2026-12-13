@@ -1,6 +1,6 @@
 # MCPをHTTPで使う
 
-`http` コマンドで起動したプロセスだけが `127.0.0.1` で待ち受ける。[Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) のエンドポイントは `/mcp`。同じMCPツールを標準入出力で使う場合は従来の `mcp` コマンドを使う。どちらもバックエンドの書庫権限とPINの規則に従う。
+`http` コマンドで起動したプロセスだけが `127.0.0.1` で待ち受ける。[Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) のエンドポイントは `/mcp`。同じMCPツールを標準入出力で使う場合は `mcp` コマンドを使う。どちらもバックエンドが書庫ごとに読み取りと書き込みの権限を確認する。
 
 ## 読み取り専用で試す
 
@@ -53,6 +53,6 @@ node src/cli.mjs http --root "$record_root" --http-config "$http_config" --confi
 | 404 / 405 | パス `/mcp`、POSTメソッド、MCPメソッド名 |
 | 400 / 415 | UTF-8、JSON形式と `application/json`。圧縮されたリクエストは受け付けない |
 | 413 | HTTP本文全体の上限は8 MiB。MCPの付加情報も含め、発言を小さな単位に分割する |
-| ツールの `isError` | 接続の許可範囲、書庫名、書庫PIN、入力や原本の状態 |
+| ツールの `isError` | 接続の読み書き権限、書庫名、入力や原本の状態 |
 
 保存結果の到達前に通信が切れた場合は、[番兵と再試行の手順](writes.md)に従って確認する。

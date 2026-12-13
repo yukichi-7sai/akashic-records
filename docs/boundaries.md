@@ -37,7 +37,7 @@ flowchart LR
 起動側がデータルート、索引、モデルを選んで `createBackend` を呼ぶ。呼び出し元の認証結果から許可した範囲だけを `backend.session({ read, write })` に渡す。リクエストの `scope` は操作対象であり、アクセス権の付与には使わない。セッションは操作ごとに引数と権限を検証する。
 
 - `src/core/contracts.mjs` が入力形式、`src/core/backend.mjs` が操作と権限を定義する。CLIや別のAPIからも同じセッションを利用できる。
-- `src/core/access.mjs` は起動側の許可と書庫の設定を操作ごとに照合する。新しい入口でもペルソナごとに許可範囲を絞る。管理用の全書庫権限を個別の接続に渡さない。PINは要求の一部に限り、保存レコードや索引文には含めない。[フォルダで管理する書庫](folders.md)
+- `src/core/access.mjs` は操作ごとに、セッションの読み書き権限と対象の書庫フォルダを確認する。新しい入口でもペルソナごとに許可範囲を絞る。管理用の全書庫権限を個別の接続に渡さない。[フォルダで管理する書庫](folders.md)
 - `src/mcp/adapter.mjs` の `createMcpServer(session)` はツールの登録と応答形式を担当する。ツールの表示制御と実際の権限検査は独立している。
 - `src/mcp/stdio.mjs` が標準入出力とプロセス終了を扱う。起動引数で許可したセッションを使う。
 - `src/mcp/http-access.mjs` は起動時に権限設定とトークンを検査し、認証主体ごとにバックエンドのセッションを分ける。`src/mcp/http.mjs` はHTTPリクエストごとに認証し、対応するセッションでMCPサーバーを作る。クライアント切断時に共有バックエンドを閉じない。HTTP待受の停止後、CLIが索引更新を待ってバックエンドを閉じる。[HTTPの設定](http.md)
@@ -48,4 +48,4 @@ flowchart LR
 
 - `src/mcp/skills.mjs` はMCP起動時にモジュールの場所を基準にファイルを読む。配布対象は指定した3フォルダの `SKILL.md` と `agents/openai.yaml` のみ。追加ファイルや書庫を走査しない。必須ファイルの欠落、リンク、スキル定義の不備などでカタログを作れない場合は起動を中止する。同梱ファイルを復元して再起動する。
 - 読み取り、書き込み、両方の3種類を起動時にメモリ上で作り、HTTPリクエスト間でも同じ内容を使う。各カタログには配布するファイルだけを含める。`skills/list`、`skills/get`、通常の `resources/list`、`resources/directory/read`、`resources/read` が同じ範囲を参照する。クライアントが送るURIをファイルパスに変換しない。
-- [TypeScript SDKのサーバー拡張](https://ts.sdk.modelcontextprotocol.io/v2/servers/skills) が各ファイルのサイズとSHA-256ダイジェストを含む一覧を作る。クライアントは `skills/list` または `skills/get` の内容と取得したファイルを照合し、利用時の承認を扱う。配布ファイルに書庫名やPIN、トークンを埋め込まない。
+- [TypeScript SDKのサーバー拡張](https://ts.sdk.modelcontextprotocol.io/v2/servers/skills) が各ファイルのサイズとSHA-256ダイジェストを含む一覧を作る。クライアントは `skills/list` または `skills/get` の内容と取得したファイルを照合し、利用時の承認を扱う。配布ファイルに実際の書庫名や認証情報を埋め込まない。
