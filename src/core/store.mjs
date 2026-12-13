@@ -84,7 +84,7 @@ function readAt(dir, scope, before = manifest(dir)) {
     if (!rows.has(messageId(scope, { ...cp, message_id: cp.new_message_id }))) throw new Error('Checkpoint has no message');
   }
   if (before.version !== manifest(dir).version) throw new Error('Records changed during read');
-  return { rows, files, checkpoints, replaced: verifyRelations(rows) };
+  return { rows, files, checkpoints, replaced: verifyRelations(rows), version: before.version };
 }
 
 export function openStore(location) {
@@ -105,6 +105,10 @@ export function openStore(location) {
   function snapshot(scope) {
     const dir = scopePath(scope);
     return dir ? readAt(dir, scope) : { rows: new Map(), replaced: new Set(), files: new Map(), checkpoints: new Map() };
+  }
+  function current(scope, snapshot) {
+    const dir = scopePath(scope);
+    return (dir ? manifest(dir).version : undefined) === snapshot.version;
   }
   // Reconstructible ID lookup for a long-lived writer. Never cache returned read
   // snapshots or trust this cache after another writer or an external edit.
@@ -193,5 +197,5 @@ export function openStore(location) {
       return { recovered };
     }, options);
   }
-  return { dataRoot: root, snapshot, append, appendMessages, checkpoint, recover };
+  return { dataRoot: root, snapshot, current, append, appendMessages, checkpoint, recover };
 }

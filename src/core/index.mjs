@@ -22,19 +22,38 @@ function checkModel(model) {
   return model;
 }
 
-function lexicalTable(rows) {
-  const db = new DatabaseSync(':memory:');
+function updateLiteral(previous, rows) {
+  const db = previous?.db ?? new DatabaseSync(':memory:');
   try {
-    db.exec("CREATE TABLE docs (id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE VIRTUAL TABLE fts USING fts5(id UNINDEXED, body, tokenize='trigram')");
+    if (!previous) db.exec("CREATE TABLE docs (id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE VIRTUAL TABLE fts USING fts5(id UNINDEXED, body, tokenize='trigram')");
+    const removeFts = db.prepare('DELETE FROM fts WHERE rowid = (SELECT rowid FROM docs WHERE id=?)');
+    const remove = db.prepare('DELETE FROM docs WHERE id=?');
     const put = db.prepare('INSERT INTO docs VALUES (?, ?)');
-    const putFts = db.prepare('INSERT INTO fts VALUES (?, ?)');
+    const putFts = db.prepare('INSERT INTO fts(rowid, id, body) VALUES (?, ?, ?)');
     db.exec('BEGIN');
-    for (const row of rows.values()) {
-      const text = normalize(documents(row)); put.run(row.id, text); putFts.run(row.id, text);
+    for (const id of previous?.rows.keys() ?? []) {
+      if (rows.has(id)) continue;
+      removeFts.run(id);
+      remove.run(id);
+    }
+    for (const [id, row] of rows) {
+      const prior = previous?.rows.get(id);
+      const text = documents(row);
+      if (prior) {
+        if (text === documents(prior)) continue;
+        removeFts.run(id);
+        remove.run(id);
+      }
+      const body = normalize(text);
+      const { lastInsertRowid } = put.run(id, body);
+      putFts.run(lastInsertRowid, id, body);
     }
     db.exec('COMMIT');
-    return db;
-  } catch (e) { db.close(); throw e; }
+    return { rows, db };
+  } catch (e) {
+    if (!previous) db.close();
+    throw e;
+  }
 }
 function literal({ db, rows }, query) {
   const pattern = normalize(query);
@@ -63,6 +82,24 @@ async function generationOf(model) {
   return { key, revision };
 }
 
+// Querying and rebuilding share the same eligibility rule. A matching ID alone
+// does not prove that an old embedding describes the current text.
+function compareChunks(index, built) {
+  const remaining = new Map(built?.chunks.map(c => [chunkKey(c), c]));
+  const usable = [], missing = [];
+  for (const [type, part] of index.partitions) for (const [id, row] of part.rows) {
+    chunks(documents(row)).forEach((text, ordinal) => {
+      const nextChunk = { type, id, ordinal, hash: digest(text) };
+      const key = chunkKey(nextChunk);
+      const prior = remaining.get(key);
+      remaining.delete(key);
+      if (prior?.hash === nextChunk.hash && prior.vector) usable.push(prior);
+      else missing.push({ nextChunk, text });
+    });
+  }
+  return { usable, missing, obsolete: [...remaining.values()] };
+}
+
 export function createIndex({ models = [], derivedPath = ':memory:' } = {}) {
   const providers = models.map(checkModel);
   if (new Set(providers.map(model => model.name)).size !== providers.length) throw new Error('Duplicate provider name');
@@ -72,17 +109,19 @@ export function createIndex({ models = [], derivedPath = ':memory:' } = {}) {
     const searchable = Array.from(rows.values()).filter(row => types.includes(row.record_type) && !replaced.has(row.id));
     const version = digest('documents-v2:' + JSON.stringify(searchable));
     if (cache.get(scope)?.version === version) return cache.get(scope);
+    const previous = cache.get(scope)?.partitions;
     const partitions = new Map();
     try {
       for (const type of types) {
         const subset = new Map(searchable.filter(row => row.record_type === type).map(row => [row.id, row]));
-        partitions.set(type, { rows: subset, db: lexicalTable(subset) });
+        partitions.set(type, updateLiteral(previous?.get(type), subset));
       }
     } catch (e) {
-      for (const part of partitions.values()) part.db.close();
+      cache.delete(scope);
+      const opened = new Set([...(previous?.values() ?? []), ...partitions.values()].map(p => p.db));
+      for (const db of opened) db.close();
       throw e;
     }
-    for (const part of cache.get(scope)?.partitions.values() ?? []) part.db.close();
     const entry = { version, partitions };
     cache.set(scope, entry);
     return entry;
@@ -91,34 +130,32 @@ export function createIndex({ models = [], derivedPath = ':memory:' } = {}) {
     const index = refreshLiteral(scope, snapshot);
     const states = [];
     for (const model of providers) {
+      if (closed) break;
       try {
         const { key, revision } = await generationOf(model);
         const previous = vectors.read(scope, key, model.dimensions);
-        const old = new Map(previous?.chunks.map(c => [chunkKey(c), c]));
-        const next = [], missing = [];
-        let reused = 0;
-        for (const [type, part] of index.partitions) for (const [id, row] of part.rows) {
-          chunks(documents(row)).forEach((text, ordinal) => {
-            const nextChunk = { type, id, ordinal, hash: digest(text) };
-            const prior = old.get(chunkKey(nextChunk));
-            if (prior?.hash === nextChunk.hash && prior.vector) { next.push(prior); reused++; }
-            else missing.push({ nextChunk, text });
-          });
-        }
+        const { usable, missing, obsolete } = compareChunks(index, previous);
+        const changed = [];
         for (let at = 0; at < missing.length; at += 16) {
+          if (closed) break;
           const items = missing.slice(at, at + 16);
           const embeddings = await model.embedDocuments(items.map(entry => entry.text), revision);
           if (!Array.isArray(embeddings) || embeddings.length !== items.length) throw new Error('Unexpected embedding batch size');
-          items.forEach(({ nextChunk }, i) => next.push({ ...nextChunk, vector: unit(embeddings[i], model.dimensions) }));
+          items.forEach(({ nextChunk }, i) => changed.push({ ...nextChunk, vector: unit(embeddings[i], model.dimensions) }));
         }
+        if (closed) break;
         if (getCurrentSnapshot && refreshLiteral(scope, getCurrentSnapshot()).version !== index.version) {
           states.push({ name: model.name, status: 'stale' });
           continue;
         }
-        if (!previous || previous.sourceVersion !== index.version || missing.length) {
-          vectors.publish(scope, key, index.version, next);
+        if (previous?.sourceVersion !== index.version || changed.length || obsolete.length) {
+          if (!vectors.publish(scope, key, previous?.sourceVersion, index.version, changed, obsolete)) {
+            states.push({ name: model.name, status: 'stale' });
+            continue;
+          }
         }
-        states.push({ name: model.name, status: 'ready', chunks: next.length, embedded: missing.length, reused });
+        states.push({ name: model.name, status: 'ready', chunks: usable.length + changed.length,
+          embedded: changed.length, reused: usable.length });
       } catch {
         states.push({ name: model.name, status: 'unavailable' });
       }
@@ -140,21 +177,24 @@ export function createIndex({ models = [], derivedPath = ':memory:' } = {}) {
       pool.set(type, { rows, ranks: [literal(partition, query).filter(id => rows.has(id))] });
     }
     for (const model of providers) {
+      if (closed) break;
       try {
         const { key, revision } = await generationOf(model);
         const built = vectors.read(scope, key, model.dimensions);
-        if (!built || built.sourceVersion !== index.version) {
-          model_status.push({ name: model.name, status: built ? 'stale' : 'not_built' });
+        if (!built) {
+          model_status.push({ name: model.name, status: 'not_built' });
           continue;
         }
-        if (!built.chunks.length) {
-          model_status.push({ name: model.name, status: 'ready' });
+        const { usable, missing } = compareChunks(index, built);
+        const state = { name: model.name, status: missing.length ? 'partial' : 'ready',
+          indexed: usable.length, pending: missing.length };
+        if (!usable.some(c => pool.get(c.type).rows.has(c.id))) {
+          model_status.push(state);
           continue;
         }
-        if (built.chunks.some(c => !c.vector || !index.partitions.get(c.type)?.rows.has(c.id))) throw Error('Invalid derived index');
         const q = unit(await model.embedQuery(query, revision), model.dimensions);
         const scored = Object.fromEntries(types.map(type => [type, new Map()]));
-        for (const chunk of built.chunks) {
+        for (const chunk of usable) {
           if (!pool.get(chunk.type).rows.has(chunk.id)) continue;
           const scores = scored[chunk.type];
           const similarity = dot(chunk.vector, q);
@@ -164,7 +204,7 @@ export function createIndex({ models = [], derivedPath = ':memory:' } = {}) {
           const ranked = [...scored[type]].sort((a, b) => (b[1] - a[1]) || order(part.rows.get(a[0]), part.rows.get(b[0])));
           part.ranks.push(ranked.map(([id]) => id));
         }
-        model_status.push({ name: model.name, status: 'ready' });
+        model_status.push(state);
       } catch {
         model_status.push({ name: model.name, status: 'unavailable' });
       }
@@ -176,7 +216,7 @@ export function createIndex({ models = [], derivedPath = ':memory:' } = {}) {
       result[type] = [...totals].sort((a, b) => (b[1] - a[1]) || order(part.rows.get(a[0]), part.rows.get(b[0])))
         .slice(0, limit).map(([id]) => part.rows.get(id));
     }
-    return { conversations: result.conversation_message, experiences: result.experience, model_status };
+    return structuredClone({ conversations: result.conversation_message, experiences: result.experience, model_status });
   }
   let closed = false;
   function close() {

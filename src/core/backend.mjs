@@ -8,16 +8,36 @@ import { openStore } from './store.mjs';
 
 export { readInput, searchInput } from './contracts.mjs';
 
-export function createBackend({ dataRoot, indexRoot, models = [] }) {
+export function createBackend({ dataRoot, indexRoot, models = [], autoIndex = false }) {
   const store = openStore(dataRoot);
   const path = models.length || indexRoot !== undefined
     ? derivedPath(store.dataRoot, { indexRoot, prepare: models.length > 0 })
     : undefined;
   const index = createIndex({ models, derivedPath: models.length ? path : undefined });
+  const queued = new Set();
+  let indexing, closed = false;
+  const rebuild = scope => index.rebuild(scope, store.snapshot(scope), () => store.snapshot(scope));
+  function enqueue(scope) {
+    if (!autoIndex || !models.length || closed) return;
+    queued.add(scope);
+    if (indexing) return;
+    indexing = new Promise(resolve => setImmediate(resolve)).then(async () => {
+      try {
+        while (!closed && queued.size) {
+          const [next] = queued;
+          queued.delete(next);
+          // A concurrent write schedules another pass. A failed index must
+          // never invalidate the append; search checks actual coverage.
+          try { await rebuild(next); } catch { /* retry on next write or explicit rebuild */ }
+        }
+      } finally { indexing = undefined; }
+    });
+  }
   function session({ read = [], write = [] } = {}) {
     const readScopes = new Set(z.array(scopeSchema).parse(read));
     const writeScopes = new Set(z.array(scopeSchema).parse(write));
     function allow(scopes, scope) {
+      if (closed) throw new Error('Backend closed');
       if (!scopes.has(scopeSchema.parse(scope))) throw new Error('Scope is not authorized');
     }
     function readOperation(schema, operation) {
@@ -33,7 +53,13 @@ export function createBackend({ dataRoot, indexRoot, models = [] }) {
       async search(input) {
         const { scope, ...options } = searchInput.parse(input);
         allow(readScopes, scope);
-        return index.search(scope, store.snapshot(scope), options);
+        // A correction may land while an embedding provider is answering.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const snapshot = store.snapshot(scope);
+          const result = await index.search(scope, snapshot, options);
+          if (store.current(scope, snapshot)) return result;
+        }
+        throw new Error('Records changed during search');
       },
       get: readOperation(readInput, ({ rows }, { id }) => rows.get(id) ?? null),
       sources: readOperation(readInput, sources),
@@ -46,7 +72,9 @@ export function createBackend({ dataRoot, indexRoot, models = [] }) {
       },
       appendMessages(input) {
         allow(writeScopes, input.scope);
-        return store.appendMessages(input);
+        const result = store.appendMessages(input);
+        if (result.written && readScopes.has(input.scope)) enqueue(input.scope);
+        return result;
       },
       recover(scope, options) {
         allow(writeScopes, scope);
@@ -57,13 +85,18 @@ export function createBackend({ dataRoot, indexRoot, models = [] }) {
         allow(writeScopes, scope);
         // A write-only capability must not reveal the payload of an existing row.
         const { row, duplicate } = store.append(scope, record);
+        if (!duplicate && readScopes.has(scope)) enqueue(scope);
         return { id: row.id, duplicate };
       },
       async rebuild(scope) {
         allow(readScopes, scope);
-        return index.rebuild(scope, store.snapshot(scope), () => store.snapshot(scope));
+        return rebuild(scope);
       }
     });
   }
-  return { session, close: index.close };
+  return {
+    session,
+    async idle() { await indexing; },
+    close() { closed = true; queued.clear(); index.close(); }
+  };
 }

@@ -29,8 +29,9 @@ export function createVectorStore(path) {
     const generation = db.prepare('SELECT source_version FROM embedding_generation WHERE scope=? AND generation=?');
     const rows = db.prepare(`SELECT record_type, record_id, ordinal, text_hash, vector
       FROM embedding_chunk WHERE scope=? AND generation=?`);
-    const remove = db.prepare('DELETE FROM embedding_chunk WHERE scope=? AND generation=?');
-    const insert = db.prepare('INSERT INTO embedding_chunk VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const remove = db.prepare(`DELETE FROM embedding_chunk
+      WHERE scope=? AND generation=? AND record_type=? AND record_id=? AND ordinal=?`);
+    const insert = db.prepare('INSERT OR REPLACE INTO embedding_chunk VALUES (?, ?, ?, ?, ?, ?, ?)');
     const activate = db.prepare('INSERT OR REPLACE INTO embedding_generation VALUES (?, ?, ?)');
     return {
       read(scope, key, dimensions) {
@@ -46,13 +47,18 @@ export function createVectorStore(path) {
           return meta ? { sourceVersion: meta.source_version, chunks } : null;
         } catch (e) { db.exec('ROLLBACK'); throw e; }
       },
-      publish(scope, key, sourceVersion, chunks) {
+      publish(scope, key, previousVersion, sourceVersion, changed, obsolete) {
         db.exec('BEGIN IMMEDIATE');
         try {
-          remove.run(scope, key);
-          for (const c of chunks) insert.run(scope, key, c.type, c.id, c.ordinal, c.hash, encode(c.vector));
+          if (generation.get(scope, key)?.source_version !== previousVersion) {
+            db.exec('ROLLBACK');
+            return false;
+          }
+          for (const c of obsolete) remove.run(scope, key, c.type, c.id, c.ordinal);
+          for (const c of changed) insert.run(scope, key, c.type, c.id, c.ordinal, c.hash, encode(c.vector));
           activate.run(scope, key, sourceVersion);
           db.exec('COMMIT');
+          return true;
         } catch (e) { db.exec('ROLLBACK'); throw e; }
       },
       close: () => db.close()

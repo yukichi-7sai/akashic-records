@@ -13,11 +13,11 @@ export const msg = {
   record_type: 'conversation_message', source: 'fixture', conversation_id: 'thread-1', message_id: 'msg-1',
   role: 'user', sent_at: '2026-01-31T14:59:59Z', text: '花壇はどこに置く？'
 };
-export function fixture(t, models = []) {
+export function fixture(t, models = [], options = {}) {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'akashic-integration-')));
   const dataRoot = initializeStore(join(parent, 'original'));
   const indexRoot = join(parent, 'index');
-  const backend = createBackend({ dataRoot, indexRoot, models });
+  const backend = createBackend({ dataRoot, indexRoot, models, ...options });
   t.after(() => {
     backend.close();
     rmSync(parent, { recursive: true, force: true });

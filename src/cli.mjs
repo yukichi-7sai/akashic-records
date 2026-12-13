@@ -35,7 +35,8 @@ async function main() {
   if (command === 'search' && values.read.length !== 1) throw new Error('Search requires one --read scope');
   if (command === 'rebuild' && !values.read.length) throw new Error('Rebuild requires at least one --read scope');
   const { loadModels } = await import('./providers/config.mjs');
-  const backend = createBackend({ dataRoot: values.root, indexRoot: values['index-root'], models: values.config ? loadModels(values.config) : [] });
+  const backend = createBackend({ dataRoot: values.root, indexRoot: values['index-root'],
+    models: values.config ? loadModels(values.config) : [], autoIndex: command === 'mcp' });
   let mcpStarted = false;
   try {
     const session = backend.session({ read: values.read, write: values.write });
