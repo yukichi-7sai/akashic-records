@@ -16,15 +16,25 @@ export const exampleExperience = {
 };
 function isolated(t) {
   const parent = mkdtempSync(join(tmpdir(), 'akashic-test-'));
-  t.after(() => rmSync(parent, { recursive: true, force: true }));
-  return { parent, root: join(parent, 'dev') };
+  const root = join(parent, 'dev');
+  const backends = [];
+  // Close every SQLite handle before deleting the test directory on Windows.
+  t.after(() => {
+    for (const backend of backends) backend.close();
+    rmSync(parent, { recursive: true, force: true });
+  });
+  function open(models = []) {
+    const backend = createBackend({ dataRoot: root, models });
+    backends.push(backend);
+    return backend;
+  }
+  return { parent, root, open };
 }
 function setup(t, models = []) {
-  const { root } = isolated(t);
+  const { root, open } = isolated(t);
   initializeStore(root);
-  const backend = createBackend({ dataRoot: root, models });
-  t.after(() => backend.close());
-  return { root, backend, editor: backend.session({ read: ['sample'], write: ['sample'] }) };
+  const backend = open(models);
+  return { root, open, backend, editor: backend.session({ read: ['sample'], write: ['sample'] }) };
 }
 const append = (session, record, scope = 'sample') => session.append({ scope, record });
 const search = (session, query, scope = 'sample') => session.search({ scope, query });
@@ -53,7 +63,7 @@ test('mixed types share one JST file, preserve anchor and newline, and detect re
 });
 
 test('Japanese short literal and trigram both return separate results; caches can be regenerated from originals', async t => {
-  const { root, editor, backend } = setup(t);
+  const { root, editor, backend, open } = setup(t);
   append(editor, exampleMessage);
   append(editor, exampleExperience);
   const result = await search(editor, '青空');
@@ -63,8 +73,7 @@ test('Japanese short literal and trigram both return separate results; caches ca
   assert.equal((await search(editor, '見た。\n海')).conversations.length, 1);
   assert.equal((await search(editor, '" OR ')).conversations.length, 0);
   backend.close();
-  const reopened = createBackend({ dataRoot: root });
-  t.after(() => reopened.close());
+  const reopened = open();
   assert.deepEqual(await search(reopened.session({ read: ['sample'] }), '青空'), result);
   assert.ok(existsSync(join(root, 'scopes', 'sample', '2026-02.jsonl')));
 });
@@ -138,7 +147,7 @@ test('injectable embedding provider builds separately; failures preserve literal
 });
 
 test('generations persist across processes and bundle independent scope/type/model vectors', async t => {
-  const { root } = isolated(t);
+  const { root, open: openBackend } = isolated(t);
   initializeStore(root);
   const built = { red: 0, blue: 0 };
   let liveRevision = 'red-1';
@@ -157,9 +166,7 @@ test('generations persist across processes and bundle independent scope/type/mod
     async embedQuery() { return [1, 0]; }
   });
   function open() {
-    const b = createBackend({ dataRoot: root, models: [model('red'), model('blue')] });
-    t.after(() => b.close());
-    return b;
+    return openBackend([model('red'), model('blue')]);
   }
   const one = open();
   const writer = one.session({ read: ['sample'], write: ['sample', 'hidden'] });
@@ -190,7 +197,7 @@ test('generations persist across processes and bundle independent scope/type/mod
 
 test('Ollama switches profile without using an earlier profile even with identical alias and model digest', async t => {
   const { ollamaProvider } = await import('../src/providers/ollama.mjs');
-  const { root } = isolated(t);
+  const { root, open: openBackend } = isolated(t);
   initializeStore(root);
   let calls = 0;
   const fetchImpl = async (url, options) => {
@@ -199,14 +206,11 @@ test('Ollama switches profile without using an earlier profile even with identic
     calls += input.length;
     return Response.json({ embeddings: input.map(() => [1, 0]) });
   };
-  const open = profile => createBackend({
-    dataRoot: root, models: [ollamaProvider({
+  const open = profile => openBackend([ollamaProvider({
       name: 'embedding', dimensions: 2, model: 'embedding:fixture', url: 'http://127.0.0.1:11434', profile
-    }, { fetchImpl })]
-  });
+    }, { fetchImpl })]);
   const qwen = open();
   const ruri = open('ruri-v3');
-  t.after(() => { qwen.close(); ruri.close(); });
   const editor = qwen.session({ read: ['sample'], write: ['sample'] });
   append(editor, exampleMessage);
   assert.equal((await editor.rebuild('sample'))[0].embedded, 1);
