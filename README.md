@@ -109,3 +109,7 @@ node src/cli.mjs timeline --root "$temp_dir/dev" --read sample --filters '{"fail
 ## 配布
 
 [GitHub配布の方針と公開前の確認](docs/distribution.md)
+
+## ライセンス
+
+Akashic Records は [MIT License](LICENSE) で配布しています。
