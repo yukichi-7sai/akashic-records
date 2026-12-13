@@ -3,8 +3,8 @@ import {
   appendInput, batchInput, checkpointInput, contextInput, historyInput, listInput, readInput, relatedInput, searchInput, timelineInput
 } from '../core/contracts.mjs';
 
-export function createMcpServer(session) {
-  const server = new McpServer({ name: 'akashic-records', version: '0.1.0' });
+export function createMcpServer(session, { logger } = {}) {
+  const server = new McpServer({ name: 'akashic-records', version: '0.1.0' }, { logger });
   function tool(name, description, inputSchema, operation, readOnly) {
     server.registerTool(name, { description, inputSchema, annotations: { readOnlyHint: readOnly } }, async input => {
       try {

@@ -17,3 +17,11 @@ test('MCP registration only depends on public contracts and a supplied session',
   assert.deepEqual(imports.sort(), ['../core/contracts.mjs', '@modelcontextprotocol/server'].sort());
   assert.doesNotMatch(adapter, /process\.|serveStdio|dataRoot|indexRoot/u);
 });
+
+test('both transports use the same MCP factory without importing storage or providers', () => {
+  for (const file of ['stdio', 'http']) {
+    const text = source('mcp/' + file + '.mjs');
+    assert.match(text, /import \{ createMcpServer \} from '\.\/adapter\.mjs'/u);
+    assert.doesNotMatch(text, /registerTool|\.\.\/(core|providers|legacy)\/|backend\.close/u);
+  }
+});

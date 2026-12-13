@@ -25,6 +25,10 @@ derived/
 models.json
 models-*.json
 *pin.txt
+http.json
+http-*.json
+token
+*.token
 *.pem
 *.key
 *.p12
