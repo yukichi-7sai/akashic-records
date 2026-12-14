@@ -1,12 +1,12 @@
-# 保存スキーマ
+# 保存形式と検索条件
 
-統合版のローカルストアを対象とする。[入力型の定義](../src/core/schema.mjs)と[検索・参照の引数](../src/core/contracts.mjs)を参照。旧版からの変換は別のオフライン操作とする。
+[レコードの入力型](../src/core/schema.mjs)と[検索・参照の引数](../src/core/contracts.mjs)に対応する。書庫（`scope`）ごとに `scopes/<書庫名>/YYYY-MM.jsonl` に追記する。月は発言・作成時刻を日本時間に換算して決める。
 
-## 引き継ぐもの
+## 原本に残す情報
 
-- 月別JSONLを原本とする。会話は1行1発言、経験は1行1記録。統合版では閲覧範囲が同じレコードを共通JSONLに混在させられる。閲覧範囲が異なる原本は別の保存領域に分ける。月は従来どおり日本時間で決める。
-- 会話：元のソース、会話ID、発言ID、話者、元の時刻表記、本文と改行を保つ。同じ発言IDが別ソースや会話に存在しても区別する。
-- 経験：元の記録ID、作成時刻、種類、状態、根拠、試行、出典、訂正履歴を保つ。変換を理由に旧IDを再計算しない。原本の追記と重複判定は検索索引から独立させる。
+- 会話は1行に1発言を保存する。登録元、会話ID、発言ID、話者、時刻表記、本文と改行を保つ。
+- 経験メモには判断や発見と、その根拠や検証結果を記録する。訂正は新しい版として追記し、出典は対象の版ごとに結び付ける。
+- 同じ書庫では会話・経験・出典・関連リンクを同じ月別ファイルに保存できる。閲覧範囲が異なる場合は[書庫を分ける](folders.md)。
 
 ## レコードの種類
 
@@ -28,13 +28,11 @@
 
 例えば `{"source":["editor","mobile"],"evidence_source":"chat"}` は、editor または mobile から登録し、chat の会話を出典に持つ経験を探す。
 
-## 原本と索引の分離
+## 検索と旧形式からの移行
 
-同じ閲覧範囲の月ファイルには会話・経験・出典リンクを一緒に追記できる。各行の `record_type` に従って、会話用と経験用の文字・意味索引へ振り分け、出典は参照の読取モデルへ反映する。候補を出す前に閲覧可能な領域を限定し、返却時に再確認する。索引の分離だけを原本のアクセス境界にしない。
+[文字検索と意味検索](indexing.md)は、書庫ごとに会話と経験を別々に順位付けする。出典や関連リンクは、記録の参照や絞り込みに使う。
 
-## 互換性と試作
-
-旧版からは[検証用変換](legacy-conversion.md)を使い、原本のコピーから別ディレクトリに出力する。旧サービスから新形式の読み出しは保証しない。新しい項目やリンクを含む書庫を旧実装で開かない。
+[旧版JSONLの変換](legacy-conversion.md)では、入力のコピーから新しい保存先を作る。旧版の経験IDは `legacy.id` に残る。新しい項目やリンクを含む書庫を旧実装で開かない。
 
 ## 経験の判断と結果
 
@@ -43,7 +41,17 @@
 - `implementation_status` は planned / in_progress / implemented / failed / rolled_back / cancelled。`outcome` に実施結果を記録する。
 - `verification_status` は untested / passed / failed / inconclusive。`verification` に試験内容・結果、`verified_at` に最終確認時刻を記録する。
 - `search_records` は `scope` と、`query`、`filters`、`as_of` の一つ以上を受け付ける。条件のみなら新しい順で、`limit` は会話と経験それぞれ1〜20件（既定5件）。
-- `filters` は AND 条件。`record_type`、`kind`、`status`、`implementation_status`、`verification_status`、`role`、`source`、`conversation_id` は完全一致。`project`、`tag`（一つ）、`applies_to` はNFKC正規化と小文字化を行って一致を比べる。`from` と `through` は両端を含み、発言・作成時刻で絞る。日付だけなら日本時間の1日、時刻付きならタイムゾーンを指定する。
+- `filters` の各項目は AND 条件。`record_type`、`kind`、`status`、`implementation_status`、`verification_status`、`role`、`source`、`conversation_id` は完全一致。`project`、`tag`（一つ）、`applies_to` はNFKC正規化と小文字化を行って一致を比べる。`from` と `through` は両端を含み、発言・作成時刻で絞る。日付だけなら日本時間の1日、時刻付きならタイムゾーンを指定する。
+
+### 条件を組み合わせる例
+
+次の例では `record_root` に既存の保存先を設定し、`sample` を対象の書庫名に置き換える。該当する項目がない書庫では空の結果になる。
+
+```sh
+node src/cli.mjs search --root "$record_root" --read sample --as-of 2026-02-01 --filters '{"project":"庭園","kind":"decision"}'
+node src/cli.mjs search --root "$record_root" --read sample --filters '{"has_open_items":true}'
+node src/cli.mjs timeline --root "$record_root" --read sample --filters '{"failed":true}' --order desc --limit 10
+```
 
 ## 会話の前後と訂正
 
@@ -68,5 +76,5 @@
 - `read_related` は `scope` と `id` を受け取り、直接の関連だけを双方向にたどる。`direction` は incoming / outgoing / both（既定）。`relation` で明示リンクの種類や、出典 source、訂正 supersedes、返信 reply_to を選べる。未収録の出典は `read_sources` で確認する。
 - `append_record` で明示リンクを保存する場合、`record_type` は record_link。`from_id`、`to_id`、`relation`、`created_at` と任意の `note` を指定する。種類は related / supports / contradicts / implements / verifies / follows / blocks / resolves。例として試験記録から決定へ verifies を張ると、決定側で incoming の verifies を検索できる。
 - `read_timeline` は `scope` 内の経験と発言を時系列に並べる。既定では訂正前や期限切れも含み、経験に `superseded` と `validity` を添える。`include_revisions: false` で通常の検索と同様に絞り込む。`order` は asc（既定）か desc。`related_to` は指定の内部IDと直接関連した記録に絞る。任意の `query` は文字一致のみで、`filters` は通常検索と共通。`month_day` は日本時間の月日（例 `02-01`）で年をまたいで振り返る。
-- 履歴・関連・時系列は `offset` と `limit` でページを指定する。次ページは同じ引数に `next_offset` を指定する。ページ間に原本が変われば順序や件数も変わり得る。
+- 履歴・関連・時系列は `offset` と `limit` でページを指定する。続きは返された `next_offset` の値を `offset` に渡し、ほかの引数を変えずに取得する。ページ間に原本が変われば順序や件数も変わり得る。
 - 過去の版の意味索引がない場合も時点指定の文字検索、条件検索、履歴は利用できる。意味検索は現在の索引と内容が一致する分のみを使い、不足は `partial` として示す。

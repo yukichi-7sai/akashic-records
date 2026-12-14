@@ -1,14 +1,44 @@
-# QwenとRuriで索引を作る・検索する
+# ローカルモデルで意味検索を使う
 
-MCPアダプターは検索・読取・追記の入口で、埋め込み・索引の管理はバックエンドにあります。以下は合成データだけで、外部公開せずに両方のモデルを試す手順です。
+`--config` にモデル設定を指定すると、文字検索に加えて、言い回しが異なる会話や経験も検索できます。QwenとRuriは個別にも併用でも設定できます。文字検索と条件検索だけを使う場合は、この設定は不要です。
 
 ## モデルの準備
 
-- **Qwen:** 同じ端末で動くOllamaに `qwen3-embedding:0.6b` を用意します。URLはHTTPのループバック、またはOSがその端末自身に割り当てているIPv4リテラルに限ります。DNS名、リダイレクト、外部APIは使いません。モデルの実体はOllamaの `/api/tags` のダイジェストで確認し、`/api/embed` の切り詰めを無効にします。
-- **Ruri:** 検索専用のPython仮想環境にPyTorch、Transformers（4.48以上）、SentencePiece、protobufを用意します。独立したローカルのRuri v3 310Mスナップショット（safetensors、トークナイザ、`1_Pooling/config.json` のmean pooling設定）を指定します。CPUで実行し、ネットからの自動取得、リモートコード、他サービスの仮想環境を使いません。文書・検索文で接頭辞を分け、マスク付き平均プーリングとL2正規化を行います。[モデル作者の説明](https://huggingface.co/cl-nagoya/ruri-v3-310m)
-- [設定例](../examples/models.example.json)から、実際の接続値とモデルの固定リビジョンを記入したローカル設定ファイルを作ってください。アプリはモデルを自動で入れません。
+[設定例](../examples/models.example.json)から使うモデルの項目だけを残し、ローカルの設定ファイルに保存します。モデルごとに異なる `name` を指定してください。HTTP接続のトークンや書庫権限は[別の設定ファイル](http.md)で管理します。
 
-## RuriをOllamaでも比較する
+- **Qwen（Ollama）**　同じ端末で動くOllamaに `qwen3-embedding:0.6b` を用意します。URLはHTTPのループバック、またはOSがその端末自身に割り当てているIPv4リテラルに限ります。DNS名、リダイレクト、外部APIは使いません。モデルの実体はOllamaの `/api/tags` のダイジェストで確認し、`/api/embed` の切り詰めを無効にします。
+- **Ruri（Python）**　検索専用のPython仮想環境にPyTorch、Transformers（4.48以上）、SentencePiece、protobufを用意します。独立したローカルのRuri v3 310Mスナップショット（safetensors、トークナイザ、`1_Pooling/config.json` のmean pooling設定）を指定します。CPUで実行し、ネットからの自動取得、リモートコード、他サービスの仮想環境を使いません。文書・検索文で接頭辞を分け、マスク付き平均プーリングとL2正規化を行います。[モデル作者の説明](https://huggingface.co/cl-nagoya/ruri-v3-310m)
+
+アプリはモデルを自動取得しません。Ruriの `python` と `checkpoint` には実体の絶対パス、`revision` には使用するリビジョンを指定します。
+
+## サンプルで動作を確認する
+
+macOS・Linuxでリポジトリのルートから実行します。`model_config` を用意した設定ファイルのパスに置き換えてください。
+
+```sh
+npm ci --ignore-scripts
+demo_root="$(mktemp -d "${TMPDIR:-/tmp}/akashic-records.XXXXXXXX")/records"
+model_config="/path/to/your/models.json"
+node src/cli.mjs init --root "$demo_root" --folder-access
+mkdir -m 700 "$demo_root/scopes/sample"
+node examples/seed-model-demo.mjs "$demo_root"
+node src/cli.mjs rebuild --root "$demo_root" --read sample --config "$model_config"
+node src/cli.mjs search --root "$demo_root" --read sample --config "$model_config" --query '暗くなってから開花する植物'
+```
+
+設定した各モデルについて、再構築結果の `models` と検索結果の `model_status` で `status` が `ready` になっているか確認します。[状態の見方と再構築](indexing.md)
+
+## 自分の書庫で使う
+
+1. 上の `rebuild` と `search` で `"$demo_root"` を書庫の保存先、`sample` を対象書庫名に置き換えます。実行には読み取り権限が必要です。
+2. [意味索引の保存先](index-location.md)を分ける場合は、両方のコマンドに `--index-root "$index_root"` を追加します。SQLite本体とその補助ファイルは複数端末で同期しないでください。
+3. MCPのstdioまたは[HTTP](http.md)の起動コマンドにも、同じ `--config` と索引の保存先を指定します。
+
+MCPからの追記後に索引を自動更新するには、対象書庫の読み書き権限が同じ接続に必要です。書き込み専用の接続で保存した場合や、更新が完了する前に停止した場合は `rebuild` を実行してください。
+
+バックエンドを直接呼び出す場合は、`createBackend({ dataRoot, models, autoIndex: true })` で自動更新を有効にし、`await backend.idle()` でキューの完了を待てます。
+
+## OllamaでRuriを使う場合
 
 Ollama側で動作を検証したRuri v3のモデルを用意できる場合は、Python用の設定を残し、Ollama用の項目を別の `name` で追加できます。指定したモデルタグは実行前に同じ端末のOllamaへ登録してください。
 
@@ -23,30 +53,4 @@ Ollama側で動作を検証したRuri v3のモデルを用意できる場合は�
 }
 ```
 
-`profile: "ruri-v3"` は検索文に `検索クエリ: `、索引に入れる文書に `検索文書: ` を付けます。省略時はこれまでどおりQwenの前処理です。同じモデルタグでもプロファイルを変えれば別世代となり、Ollama版とPython版のベクトルは再利用・混在しません。既存モデルを切り替える前に、両者の検索結果を分けて比較してください。既定の設定例はQwen＋Python版Ruriのままです。
-
-## 合成データで実行
-
-macOS / Linuxの例です。`model_config` には上で用意した設定ファイルを指定します。
-
-```sh
-npm ci --ignore-scripts
-temp_dir="$(mktemp -d)"
-model_config="/path/to/your/models.json"
-node src/cli.mjs init --root "$temp_dir/dev"
-node examples/seed-model-demo.mjs "$temp_dir/dev"
-node src/cli.mjs rebuild --root "$temp_dir/dev" --read sample --config "$model_config"
-node src/cli.mjs search --root "$temp_dir/dev" --read sample --config "$model_config" --query '暗くなってから開花する植物'
-```
-
-両モデルが動作している場合、再構築の `models` と検索の `model_status` に両方が `ready` と出ます。MCPのstdioまたは[HTTP](http.md)起動時に同じ `--config "$model_config"` と索引の保存先を指定すれば、保存済み索引を使います。モデル設定を渡さなければ文字検索だけです。
-
-## 保存と失敗時の動作
-
-[フォルダ管理の書庫](folders.md)でも、検索・再索引には対象書庫への読み取り権限が必要です。MCPから追記した後の自動索引には、同じ接続に読み取り権限と書き込み権限の両方を設定します。
-
-- 原本は引き続き閲覧範囲・月別のJSONLです。検索に使うSQLiteのうち、文字索引はメモリ上、意味索引だけがSQLiteに再作成可能な形式で保存されます。既定は原本ルートの `derived/embeddings-v1.sqlite` で、`--index-root` により原本とは別のローカル専用ディレクトリへ置けます。[原本と意味索引の分離](index-location.md)別のデータベースサービスは不要です。SQLiteや続きの `-wal` や `-shm` を複数端末で同期する前提ではありません。
-- ベクトルは閲覧範囲・会話／経験・モデル世代で分けます。モデルの実体・次元・前処理・分割方式が変わった場合は別世代となり、同じ世代なら変わらないチャンクを再利用します。新モデルを追加しても他のモデルを再計算しません。
-- レコードの保存は埋め込みを待ちません。MCPは同じ書庫の読み書きを許可した場合だけ、モデルが設定されていれば追記後に差分更新を予約します。書き込み専用の接続、終了前に処理しきれなかった分や失敗した分は、読み取り権限を持つプロセスで `rebuild` を実行してください。直接呼ぶ場合は `createBackend({ dataRoot, models, autoIndex: true })` で有効になり、`await backend.idle()` でキューの完了を待てます。
-- 未作成は `not_built`、一部未反映は `partial`、全件反映は `ready`、モデル障害は `unavailable` です。`indexed` と `pending` は対象のチャンク数です。更新中も現在の原本とID・位置・内容が一致するチャンクだけを使います。文字検索と別モデルは独立して利用できます。検索は会話と経験を別々に順位付けし、異なるモデルの生の類似度は直接比較しません。
-- モデル設定とHTTPクライアントの権限設定は別ファイルです。索引世代の保管期限は自動管理しません。
+`profile: "ruri-v3"` は検索文に `検索クエリ: `、索引に入れる文書に `検索文書: ` を付けます。省略時はQwenの前処理を使います。同じモデルタグでもプロファイルを変えれば別世代となり、Ollama版とPython版のベクトルは再利用・混在しません。既存モデルを切り替える前に、両者の検索結果を分けて比較してください。

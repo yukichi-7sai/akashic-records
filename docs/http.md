@@ -2,14 +2,15 @@
 
 `http` コマンドで起動したプロセスだけが `127.0.0.1` で待ち受ける。[Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) のエンドポイントは `/mcp`。同じMCPツールを標準入出力で使う場合は `mcp` コマンドを使う。どちらもバックエンドが書庫ごとに読み取りと書き込みの権限を確認する。
 
-## 読み取り専用で試す
+## 読み取り専用の接続を確認する
 
-Node.js 24以降で、プロジェクトのルートから実行する。次は macOS / Linux の一時的な試験環境を使う例。自分の端末の空きポートを選び、架空の記録を検索できる。出力されたURLはプロセスを停止するまで有効。
+Node.js 24以降を用意し、リポジトリのルートから実行する。以下はmacOS・Linuxで一時ディレクトリにサンプル書庫と専用トークンを作る例。`--port 0` で空きポートを自動選択する。出力されたURLはプロセスを停止するまで有効。
 
 ```sh
 npm ci --ignore-scripts
-demo_dir="$(mktemp -d)"
-node src/cli.mjs init --root "$demo_dir/records"
+demo_dir="$(mktemp -d "${TMPDIR:-/tmp}/akashic-records.XXXXXXXX")"
+node src/cli.mjs init --root "$demo_dir/records" --folder-access
+mkdir -m 700 "$demo_dir/records/scopes/sample"
 node examples/seed-model-demo.mjs "$demo_dir/records"
 node -e 'require("node:fs").writeFileSync(process.argv[1], require("node:crypto").randomBytes(32).toString("base64url"), {mode:0o600,flag:"wx"})' "$demo_dir/reader.token"
 node src/cli.mjs http --root "$demo_dir/records" --read sample --token-file "$demo_dir/reader.token" --port 0
@@ -21,9 +22,11 @@ MCPクライアントの接続方式に Streamable HTTP を選び、起動時に
 
 [Skills over MCP](../README.md#接続に合わせて使う) 対応クライアントでは、同じURLとBearerトークンで `skills/list` に検索用の1件だけが出る。`skills/get` で `skill://akashic-records-search/SKILL.md` の情報を取得し、`resources/read` で同じURIの本文を取得できる。記録用のスキルはURIを直接指定しても取得できない。
 
-試験が済んだら Ctrl+C で停止し、試験用トークンも含めて一時ディレクトリを片付ける。
+確認が済んだら Ctrl+C で停止し、サンプル用のトークンも含めて一時ディレクトリを片付ける。
 
-## 起動と権限
+## 自分の書庫での起動と権限
+
+`--root` には初期化済みの保存先を指定する。HTTP接続には専用のトークンを作成し、サンプル用とは別に保管する。
 
 - ポートを固定するなら `--port` に1〜65535を指定する。省略または0ならOSが決める。使用中の番号では起動に失敗し、別のサービスを停止しない。
 - 一つのトークンなら `--token-file` と、許可する書庫ごとの `--read` または `--write` を使う。両方を与えると全11ツールを使える。書き込み専用接続には追記用の2ツールだけを出す。
